@@ -576,3 +576,37 @@ def test_sensitive_positions_is_empty_when_no_parameter_is_sensitive():
         pass
 
     assert _sensitive_positions(wrapper) == set()
+
+
+def test_sanitize_redacts_auth_and_webpush_secret_fields():
+    from app.core.logging import sanitize
+
+    payload = {
+        "totp_secret": "TOTP123",
+        "secret_key": "KEY123",
+        "bg_secret_key": "BGKEY123",
+        "tab_token": "TAB123",
+        "browser_token": "BROW123",
+        "private_key": "PRIV123",
+        "p256dh": "P256123",
+        "auth": "AUTH123",
+        "setup_token": "SETUP123",
+        "totp_code": "123456",
+        "credential": {"id": "cred"},
+        "safe": "visible",
+    }
+    cleaned = sanitize(payload)
+    for k in payload:
+        if k == "safe":
+            assert cleaned[k] == "visible"
+        else:
+            assert cleaned[k] == "***", f"{k} was not redacted"
+
+
+def test_setup_logging_suppresses_httpx_and_httpcore_below_warning(monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    setup_logging()
+    assert logging.getLogger("httpx").level >= logging.WARNING
+    assert logging.getLogger("httpcore").level >= logging.WARNING
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
+    setup_logging()

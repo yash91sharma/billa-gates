@@ -28,8 +28,10 @@ from app.api.schemas.jobs import (
     UnlockResponse,
     _validate_schedule_value,
 )
+from app.core import config as config_module
 from app.core import fs
 from app.core import scheduler as scheduler_module
+from app.core.crypto import SecretKeyError, open_secret, seal_secret
 from app.core.logging import get_logger, log_call
 from app.db.models import (
     AppSettings,
@@ -55,6 +57,18 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 # globally), but kept here for consistency with the mounts module.
 _SOURCES_ROOT = "/sources"
 _DESTINATIONS_ROOT = "/destinations"
+
+
+def _open_job_password(job: BackupJob) -> str:
+    """Decrypt a job's stored restic password, turning key errors into 500."""
+    try:
+        return open_secret(job.restic_password, config_module.settings.bg_secret_key)
+    except SecretKeyError as exc:
+        logger.error("cannot decrypt restic_password job_id=%s: %s", job.id, exc)
+        raise HTTPException(
+            status_code=500,
+            detail="Cannot read the stored restic password. Check BG_SECRET_KEY.",
+        ) from None
 
 
 # ── Private helpers ───────────────────────────────────────────────────────────
@@ -416,7 +430,11 @@ async def create_job(
 
     await _provision_repository(body.name, body.destination_label, body.restic_password)
 
-    job = BackupJob(**body.model_dump())
+    job_data = body.model_dump()
+    job_data["restic_password"] = seal_secret(
+        body.restic_password, config_module.settings.bg_secret_key
+    )
+    job = BackupJob(**job_data)
     session.add(job)
     await session.commit()
     await session.refresh(job)
@@ -519,17 +537,19 @@ async def update_job(
             ),
         )
 
-    if (
-        "restic_password" in update_data
-        and update_data["restic_password"] != job.restic_password
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "restic_password cannot be changed after job creation — the "
-                "repository is encrypted with it"
-            ),
-        )
+    if "restic_password" in update_data:
+        stored_password = _open_job_password(job)
+        if update_data["restic_password"] != stored_password:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "restic_password cannot be changed after job creation — the "
+                    "repository is encrypted with it"
+                ),
+            )
+        # Re-sending the identical plaintext password is a no-op; never overwrite
+        # the sealed ciphertext with plaintext.
+        update_data.pop("restic_password", None)
 
     # Validate the merged schedule pair — a partial edit of either half must
     # not leave an invalid combination in the DB (it would crash scheduler
@@ -863,12 +883,13 @@ async def unlock_job(
     settings = await session.get(AppSettings, 1)
     timeout = settings.metadata_timeout_seconds if settings else 600
     repo_path = repository.build_repo_path(job.destination_label, job.name)
+    job_password = _open_job_password(job)
 
-    before = await _describe_locks(repo_path, job.restic_password, timeout)
+    before = await _describe_locks(repo_path, job_password, timeout)
 
     rc, stdout, stderr = await restic.restic_unlock(
         repo_path=repo_path,
-        password=job.restic_password,
+        password=job_password,
         timeout_seconds=timeout,
         remove_all=True,
     )
@@ -881,7 +902,7 @@ async def unlock_job(
             ),
         )
 
-    remaining = await _describe_locks(repo_path, job.restic_password, timeout)
+    remaining = await _describe_locks(repo_path, job_password, timeout)
     remaining_ids = {lock["id"] for lock in remaining}
     removed = [lock for lock in before if lock["id"] not in remaining_ids]
 
@@ -987,9 +1008,10 @@ async def list_job_snapshots(
     settings = await session.get(AppSettings, 1)
     timeout = settings.metadata_timeout_seconds if settings else 600
     repo_path = repository.build_repo_path(job.destination_label, job.name)
+    job_password = _open_job_password(job)
     try:
         raw = await snapshot_listing.list_snapshots(
-            repo_path, job.restic_password, timeout_seconds=timeout
+            repo_path, job_password, timeout_seconds=timeout
         )
     except snapshot_listing.SnapshotListingError as exc:
         # Every failure is an error, never an empty list. The repository is

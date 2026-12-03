@@ -28,7 +28,9 @@ from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import config as config_module
 from app.core import fs
+from app.core.crypto import open_secret
 from app.core.logging import get_logger, log_call
 from app.db.database import engine
 from app.db.models import (
@@ -355,7 +357,9 @@ async def run_backup(job_id: uuid.UUID, run_id: uuid.UUID) -> None:
     try:
         # Step 1: Validate password
         logger.debug(f"job_id={job_id} run_id={run_id} step=validate_password")
-        job_password: str = job.restic_password
+        job_password: str = open_secret(
+            job.restic_password, config_module.settings.bg_secret_key
+        )
         if not job_password:
             logger.error(
                 f"job_id={job_id} run_id={run_id} step=validate_password "
@@ -1076,8 +1080,11 @@ async def run_prune(job_id: uuid.UUID, run_id: uuid.UUID) -> None:
             )
             return
 
+        prune_password = open_secret(
+            job.restic_password, config_module.settings.bg_secret_key
+        )
         rc, _, prune_err = await restic.restic_prune(
-            repo_path, job.restic_password, prune_timeout, run_id=run_id
+            repo_path, prune_password, prune_timeout, run_id=run_id
         )
         if await _finalize_if_canceled(
             factory, notifier, run_id, job_id=job_id, kind_label="Prune"
@@ -1185,9 +1192,12 @@ async def run_check(
 
         await notifier.verification_started(check_mode)
 
+        check_password = open_secret(
+            job.restic_password, config_module.settings.bg_secret_key
+        )
         rc, _, check_err = await restic.restic_check(
             repo_path,
-            job.restic_password,
+            check_password,
             check_mode,
             subset_percent,
             check_timeout,

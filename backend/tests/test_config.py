@@ -79,3 +79,78 @@ def test_the_module_imports_cleanly_with_a_populated_environment(monkeypatch):
     # Leave the module as the rest of the session found it.
     monkeypatch.undo()
     importlib.reload(config_module)
+
+
+# ── BG_SECRET_KEY & _FILE secret loading ─────────────────────────────────────
+
+
+def test_secret_key_defaults_to_none(monkeypatch):
+    monkeypatch.delenv("BG_SECRET_KEY", raising=False)
+    monkeypatch.delenv("BG_SECRET_KEY_FILE", raising=False)
+
+    assert Settings(_env_file=None).bg_secret_key is None
+
+
+def test_secret_key_accepts_32_plus_chars(monkeypatch):
+    monkeypatch.delenv("BG_SECRET_KEY_FILE", raising=False)
+    monkeypatch.setenv("BG_SECRET_KEY", "k" * 32)
+
+    s = Settings(_env_file=None)
+    assert s.bg_secret_key is not None
+    assert s.bg_secret_key.get_secret_value() == "k" * 32
+
+
+def test_secret_key_strips_whitespace_and_treats_blank_as_none(monkeypatch):
+    monkeypatch.delenv("BG_SECRET_KEY_FILE", raising=False)
+    monkeypatch.setenv("BG_SECRET_KEY", "   \t\n  ")
+
+    assert Settings(_env_file=None).bg_secret_key is None
+
+
+def test_secret_key_rejects_short_value(monkeypatch):
+    from pydantic import ValidationError
+
+    monkeypatch.delenv("BG_SECRET_KEY_FILE", raising=False)
+    monkeypatch.setenv("BG_SECRET_KEY", "short-key")
+
+    with pytest.raises(ValidationError, match="32"):
+        Settings(_env_file=None)
+
+
+def test_secret_key_reads_from_file(monkeypatch, tmp_path):
+    secret_file = tmp_path / "secret_key"
+    secret_file.write_text("  " + ("a" * 40) + "\n")
+    monkeypatch.delenv("BG_SECRET_KEY", raising=False)
+    monkeypatch.setenv("BG_SECRET_KEY_FILE", str(secret_file))
+
+    s = Settings(_env_file=None)
+    assert s.bg_secret_key is not None
+    assert s.bg_secret_key.get_secret_value() == "a" * 40
+
+
+def test_secret_key_file_rejects_empty_file(monkeypatch, tmp_path):
+    secret_file = tmp_path / "empty_key"
+    secret_file.write_text("   \n")
+    monkeypatch.delenv("BG_SECRET_KEY", raising=False)
+    monkeypatch.setenv("BG_SECRET_KEY_FILE", str(secret_file))
+
+    with pytest.raises(ValueError, match="empty"):
+        Settings(_env_file=None)
+
+
+def test_secret_key_file_rejects_missing_file(monkeypatch, tmp_path):
+    monkeypatch.delenv("BG_SECRET_KEY", raising=False)
+    monkeypatch.setenv("BG_SECRET_KEY_FILE", str(tmp_path / "does_not_exist"))
+
+    with pytest.raises(ValueError, match="Cannot read"):
+        Settings(_env_file=None)
+
+
+def test_secret_key_rejects_both_env_and_file(monkeypatch, tmp_path):
+    secret_file = tmp_path / "secret_key"
+    secret_file.write_text("b" * 40)
+    monkeypatch.setenv("BG_SECRET_KEY", "a" * 40)
+    monkeypatch.setenv("BG_SECRET_KEY_FILE", str(secret_file))
+
+    with pytest.raises(ValueError, match="not both"):
+        Settings(_env_file=None)

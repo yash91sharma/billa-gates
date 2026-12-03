@@ -18,15 +18,23 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import jobs, mounts, runs
 from app.api.routes import settings as settings_router
+from app.core import config as config_module
+from app.core.crypto import reseal_secrets
 from app.core.logging import RequestLoggingMiddleware, get_logger, setup_logging
 from app.core.scheduler import shutdown_scheduler, start_scheduler
+from app.db.database import async_session_maker, ensure_db_permissions
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Run startup tasks (logging, scheduler) then yield for the app lifetime."""
+    """Run startup tasks (logging, DB hardening, secret re-seal, scheduler)."""
     setup_logging()
     logger = get_logger(__name__)
+    try:
+        ensure_db_permissions()
+    except OSError as exc:
+        logger.warning("could not enforce DB permissions: %s", exc)
+    await reseal_secrets(async_session_maker, config_module.settings.bg_secret_key)
     logger.info("billa-gates startup: initialising scheduler")
     await start_scheduler()
     logger.info("billa-gates ready")

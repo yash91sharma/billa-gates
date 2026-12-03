@@ -53,6 +53,19 @@ SENSITIVE_FIELDS: Set[str] = {
     "password",
     "token",
     "RESTIC_PASSWORD",
+    "totp_secret",
+    "secret_key",
+    "bg_secret_key",
+    "tab_token",
+    "browser_token",
+    "private_key",
+    "p256dh",
+    "auth",
+    "setup_token",
+    "totp_code",
+    "credential",
+    "secret",
+    "raw_key",
 }
 
 # Maximum repr length for logged return values; protects logs from being
@@ -289,6 +302,12 @@ def setup_logging() -> None:
         root_logger.addHandler(handler)
 
     _install_request_id_factory()
+
+    # Suppress httpx/httpcore request logs below WARNING so outbound push URLs
+    # and Authorization headers never leak into INFO/DEBUG logs.
+    http_level = max(logging.WARNING, root_logger.level)
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(http_level)
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
