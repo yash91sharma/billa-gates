@@ -52,20 +52,31 @@ RUN ARCHIVE="restic_${RESTIC_VERSION}_linux_${RESTIC_ARCH}.bz2" \
 FROM python:3.15-alpine AS python-builder
 RUN apk add --no-cache build-base
 RUN python -m venv /venv
-# The whole venv is copied into the runtime image, so the pip `venv` seeded from
-# the base image ships to production too — and the bundled pip lags the release
-# (python:3.12-alpine shipped 25.0.1, carrying five advisories fixed across
-# 25.3–26.1.2; python:3.15-alpine ships 26.2.2). Upgrade before
-# installing anything, so the vulnerable copy is never the one that lands in
-# /venv. Mirrored in .devcontainer/Dockerfile.
+# Upgrade pip before installing anything, then strip pip from /venv once
+# dependencies are installed so no vendored pip wheels ship to production.
 RUN /venv/bin/pip install --no-cache-dir --upgrade "pip>=26.3"
 COPY backend/requirements.txt /tmp/requirements.txt
-RUN /venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt
+RUN /venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
+    && /venv/bin/pip uninstall --yes --quiet pip \
+    && /venv/bin/python -m compileall -q /venv
 # Output: /venv/
 
 # ─── Stage 4 — runtime ────────────────────────────────────────────────────────
+# Runs as root so restic can read arbitrary NAS UIDs under /sources/*:ro and
+# preserve original ownership metadata in snapshots.
 FROM python:3.15-alpine AS runtime
-RUN apk add --no-cache ca-certificates
+ARG VERSION=0.0.0
+ARG REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/yash91sharma/billa-gates" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
+# Pull latest Alpine security patches and strip system pip + ensurepip wheels
+# (their vendored packages are a recurring CVE source and unneeded at runtime).
+RUN apk update \
+    && apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
+    && python -m pip uninstall --yes --quiet pip \
+    && rm -rf /usr/local/lib/python3.15/ensurepip
 
 COPY --from=frontend-builder /frontend/dist  /app/static
 COPY --from=restic-fetcher   /restic         /usr/local/bin/restic
@@ -74,11 +85,17 @@ COPY backend/app             /app/app
 COPY backend/alembic         /app/alembic
 COPY backend/alembic.ini     /app/alembic.ini
 
+# Pre-compile application bytecode so the container can run with read_only: true.
+RUN /venv/bin/python -m compileall -q /app/app /app/alembic
+
 ENV PATH="/venv/bin:$PATH"
 ENV PYTHONPATH="/app"
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
 ENV RESTIC_CACHE_DIR="/app/data/restic-cache"
 
 WORKDIR /app
 EXPOSE 12345
-ENTRYPOINT ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 12345"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:12345/api/health', timeout=4)"]
+ENTRYPOINT ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 12345 --no-server-header --no-proxy-headers --workers 1"]

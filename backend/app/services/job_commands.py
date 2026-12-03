@@ -68,7 +68,7 @@ LOCK_ID_PLACEHOLDER: str = "<id-of-each-lock>"
 
 # The repository password is never echoed back to the client — not in a job
 # response, and not here.
-MASKED_PASSWORD: str = "<this job's repository password>"
+MASKED_PASSWORD: str = "<this job's repository password>"  # noqa: S105
 
 
 def _env_for_display(repo_path: str) -> Dict[str, str]:

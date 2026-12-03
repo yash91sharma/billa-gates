@@ -866,7 +866,8 @@ async def restic_backup(
     async def _consume(proc: asyncio.subprocess.Process) -> None:
         stdout_stream = proc.stdout
         stderr_stream = proc.stderr
-        assert stdout_stream is not None and stderr_stream is not None
+        if stdout_stream is None or stderr_stream is None:
+            raise RuntimeError("restic subprocess pipes are unavailable")
         # Both pipes must be drained concurrently: a full stderr pipe would
         # block restic even while stdout is being consumed.
         await asyncio.gather(

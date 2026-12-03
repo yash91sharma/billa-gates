@@ -61,7 +61,7 @@ class RepoProbe(str, Enum):
     """What `restic cat config` says about a path."""
 
     ok = "ok"
-    wrong_password = "wrong_password"
+    wrong_password = "wrong_password"  # noqa: S105
     not_a_repo = "not_a_repo"
     unreachable = "unreachable"
 
@@ -76,7 +76,7 @@ class RepoOutcome(str, Enum):
 
     adopted = "adopted"
     initialized = "initialized"
-    wrong_password = "wrong_password"
+    wrong_password = "wrong_password"  # noqa: S105
     init_failed = "init_failed"
     unreachable = "unreachable"
 

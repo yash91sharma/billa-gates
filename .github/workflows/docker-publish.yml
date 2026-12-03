@@ -71,6 +71,8 @@ jobs:
           push: true
           build-args: |
             RESTIC_ARCH=arm64
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ github.sha }}
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/billa-gates:${{ steps.version.outputs.version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/billa-gates:latest

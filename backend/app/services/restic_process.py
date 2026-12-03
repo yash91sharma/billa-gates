@@ -162,5 +162,6 @@ async def run_restic(
         logger.error("restic command failed to run argv=%s error=%r", list(argv), exc)
         return ResticOutcome(error=exc)
 
-    assert proc.returncode is not None
+    if proc.returncode is None:
+        raise RuntimeError("restic subprocess exited without a return code")
     return ResticOutcome(proc.returncode, captured[0], captured[1])
