@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, type RenderOptions } from '@testing-library/react'
 import React from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, type InitialEntry } from 'react-router-dom'
 import { TooltipProvider } from '../components/ui/tooltip'
 
 function makeQueryClient() {
@@ -14,7 +14,7 @@ function makeQueryClient() {
 }
 
 interface WrapperOptions extends RenderOptions {
-  route?: string
+  route?: InitialEntry
 }
 
 export function renderWithProviders(

@@ -1,5 +1,5 @@
 import { Fingerprint } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import billaLogo from '@/assets/billa.png'
@@ -13,6 +13,8 @@ import { safeReturnPath, setTabToken } from '@/lib/auth'
 import {
   PasskeyCancelledError,
   getBrowserPasskey,
+  isDevicePasskeyPreferred,
+  setDevicePasskeyPreferred,
   signalUnknownPasskey,
   usePasskeySupported,
 } from '@/lib/passkeys'
@@ -26,9 +28,15 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+  const [passkeyPending, setPasskeyPending] = useState(false)
+  const [formPending, setFormPending] = useState(false)
 
-  const returnTo = safeReturnPath((location.state as { from?: unknown } | null)?.from)
+  const abortRef = useRef<AbortController | null>(null)
+  const autoTriggeredRef = useRef(false)
+
+  const locationState = location.state as { from?: unknown; loggedOut?: unknown } | null
+  const returnTo = safeReturnPath(locationState?.from)
+  const justLoggedOut = locationState?.loggedOut === true
 
   const { data: authState } = useQuery({
     queryKey: ['authState'],
@@ -36,24 +44,25 @@ export default function LoginPage() {
     retry: false,
   })
 
-  if (authState?.setup_required) {
-    return <Navigate to="/setup" replace />
-  }
-  if (authState?.logged_in) {
-    return <Navigate to={returnTo} replace />
-  }
+  const runPasskeyLogin = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
 
-  async function handlePasskeyLogin() {
     setError(null)
-    setPending(true)
+    setPasskeyPending(true)
     let rpId = ''
     let credentialId = ''
     try {
       const options = await api.passkeyLoginBegin()
+      if (controller.signal.aborted) return
       rpId = options.rpId
-      const credential = await getBrowserPasskey(options)
+      const credential = await getBrowserPasskey(options, { signal: controller.signal })
+      if (controller.signal.aborted) return
       credentialId = credential.id
       const result = await api.passkeyLoginFinish(credential)
+      if (controller.signal.aborted) return
+      setDevicePasskeyPreferred(true)
       setTabToken(result.tab_token)
       queryClient.setQueryData(['authState'], {
         setup_required: false,
@@ -64,23 +73,91 @@ export default function LoginPage() {
       })
       navigate(returnTo, { replace: true })
     } catch (err: unknown) {
-      if (err instanceof PasskeyCancelledError) {
+      if (controller.signal.aborted || err instanceof PasskeyCancelledError) {
         return
       }
       const status = (err as { status?: number } | null)?.status
       if (status === 404 && rpId && credentialId) {
+        setDevicePasskeyPreferred(false)
         void signalUnknownPasskey(rpId, credentialId)
       }
       setError(err instanceof Error ? err.message : 'Passkey sign in failed.')
     } finally {
-      setPending(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        setPasskeyPending(false)
+      }
     }
+  }, [navigate, queryClient, returnTo])
+
+  useEffect(() => {
+    if (authState && !authState.has_passkeys) {
+      setDevicePasskeyPreferred(false)
+    }
+  }, [authState])
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+      abortRef.current = null
+    }
+  }, [])
+
+  const canAutoPrompt =
+    Boolean(
+      authState &&
+      !authState.setup_required &&
+      !authState.logged_in &&
+      authState.has_passkeys &&
+      passkeySupported === true &&
+      !justLoggedOut
+    ) && isDevicePasskeyPreferred()
+
+  useEffect(() => {
+    if (!canAutoPrompt || autoTriggeredRef.current) return
+
+    const trigger = () => {
+      if (autoTriggeredRef.current) return
+      autoTriggeredRef.current = true
+      void runPasskeyLogin()
+    }
+
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') {
+          document.removeEventListener('visibilitychange', onVisible)
+          trigger()
+        }
+      }
+      document.addEventListener('visibilitychange', onVisible)
+      return () => {
+        document.removeEventListener('visibilitychange', onVisible)
+      }
+    }
+
+    trigger()
+  }, [canAutoPrompt, runPasskeyLogin])
+
+  if (authState?.setup_required) {
+    return <Navigate to="/setup" replace />
+  }
+  if (authState?.logged_in) {
+    return <Navigate to={returnTo} replace />
+  }
+
+  function handlePasskeyLogin() {
+    autoTriggeredRef.current = true
+    void runPasskeyLogin()
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    autoTriggeredRef.current = true
+    abortRef.current?.abort()
+    abortRef.current = null
+    setPasskeyPending(false)
     setError(null)
-    setPending(true)
+    setFormPending(true)
     try {
       const result = await api.login(password, totpCode.trim())
       setTabToken(result.tab_token)
@@ -95,7 +172,7 @@ export default function LoginPage() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Sign in failed.')
     } finally {
-      setPending(false)
+      setFormPending(false)
     }
   }
 
@@ -124,10 +201,10 @@ export default function LoginPage() {
                 type="button"
                 className="w-full"
                 onClick={handlePasskeyLogin}
-                disabled={pending}
+                disabled={passkeyPending || formPending}
               >
                 <Fingerprint className="mr-2 h-4 w-4" aria-hidden="true" />
-                Use a passkey
+                {passkeyPending ? 'Waiting for passkey…' : 'Use a passkey'}
               </Button>
               <div className="relative flex items-center py-1">
                 <Separator className="flex-1" />
@@ -170,7 +247,7 @@ export default function LoginPage() {
               type="submit"
               variant={showPasskeyButton ? 'outline' : 'default'}
               className="w-full"
-              disabled={pending}
+              disabled={formPending}
             >
               Sign in
             </Button>

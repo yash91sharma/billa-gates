@@ -64,7 +64,7 @@ export default function Sidebar({ expanded, onToggle, onNavigate }: SidebarProps
       clearTabToken()
       queryClient.clear()
       onNavigate?.()
-      navigate('/login', { replace: true })
+      navigate('/login', { replace: true, state: { loggedOut: true } })
     }
   }
   return (

@@ -1,6 +1,8 @@
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
+import * as api from '../lib/api'
 import Sidebar from './Sidebar'
-import { renderWithProviders, screen, userEvent, within } from '../test/utils'
+import { renderWithProviders, screen, userEvent, waitFor, within } from '../test/utils'
 
 describe('Sidebar', () => {
   it('renders all top-level nav links', () => {
@@ -139,5 +141,28 @@ describe('Sidebar footer', () => {
     renderWithProviders(<Sidebar expanded={true} onToggle={() => {}} onNavigate={onNavigate} />)
     await userEvent.click(screen.getByRole('link', { name: /report an issue/i }))
     expect(onNavigate).not.toHaveBeenCalled()
+  })
+
+  it('marks explicit logout in router state so LoginPage skips immediate passkey auto-prompt', async () => {
+    vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+
+    function LoginProbe() {
+      const loc = useLocation()
+      const state = loc.state as { loggedOut?: boolean } | null
+      return <div>loggedOut={String(state?.loggedOut)}</div>
+    }
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/" element={<Sidebar expanded={true} onToggle={() => {}} />} />
+        <Route path="/login" element={<LoginProbe />} />
+      </Routes>,
+      { route: '/' }
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: /log out/i }))
+    await waitFor(() => {
+      expect(screen.getByText('loggedOut=true')).toBeInTheDocument()
+    })
   })
 })

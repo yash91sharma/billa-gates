@@ -4,7 +4,9 @@ import {
   createBrowserPasskey,
   defaultDeviceLabel,
   getBrowserPasskey,
+  isDevicePasskeyPreferred,
   isValidBase64Url,
+  setDevicePasskeyPreferred,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
 } from './passkeys'
@@ -12,6 +14,7 @@ import {
 describe('passkeys helpers', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    window.localStorage.clear()
   })
 
   it('validates unpadded base64url strings', () => {
@@ -97,6 +100,52 @@ describe('passkeys helpers', () => {
       credentialId: 'credId1234',
     })
 
+    vi.unstubAllGlobals()
+  })
+
+  it('persists per-device passkey preference in localStorage', () => {
+    expect(isDevicePasskeyPreferred()).toBe(false)
+    setDevicePasskeyPreferred(true)
+    expect(isDevicePasskeyPreferred()).toBe(true)
+    setDevicePasskeyPreferred(false)
+    expect(isDevicePasskeyPreferred()).toBe(false)
+  })
+
+  it('forwards AbortSignal to navigator.credentials.get', async () => {
+    const parseReq = vi.fn().mockReturnValue({ challenge: new ArrayBuffer(8) })
+    const getMock = vi.fn().mockResolvedValue({
+      toJSON: () => ({
+        id: 'cred-1',
+        rawId: 'cred-1',
+        type: 'public-key',
+        response: { clientDataJSON: 'a', authenticatorData: 'b', signature: 'c' },
+      }),
+    })
+    vi.stubGlobal('PublicKeyCredential', {
+      parseRequestOptionsFromJSON: parseReq,
+    })
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: getMock },
+    })
+
+    const controller = new AbortController()
+    await getBrowserPasskey(
+      {
+        challenge: 'ch',
+        timeout: 60000,
+        rpId: 'bg.example.com',
+        allowCredentials: [],
+        userVerification: 'required',
+      },
+      { signal: controller.signal }
+    )
+
+    expect(getMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signal: controller.signal,
+      })
+    )
     vi.unstubAllGlobals()
   })
 })

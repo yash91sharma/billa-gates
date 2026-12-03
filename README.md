@@ -128,8 +128,9 @@ such as Traefik, Caddy, Nginx, or Tailscale Serve.
 3. Enter the setup token, choose an admin password (12+ characters), and scan the TOTP QR code with
    your authenticator app.
 4. Once signed in, open **Settings** to:
-   - Register a **passkey** (Touch ID, Face ID, or fingerprint) for 1-tap sign-in on desktop and
-     mobile PWA.
+   - Register a **passkey** (Touch ID, Face ID, or fingerprint) for automatic sign-in on desktop and
+     mobile PWA (once enrolled or used on a device, the sign-in screen prompts automatically; toggle
+     **Prompt automatically on this device** in Settings at any time).
    - Enable **Web Push notifications** on this device (on iOS, install the app to your Home Screen
      first via Safari's Share menu) and send a test alert.
 

@@ -27,6 +27,28 @@ export class PasskeyCancelledError extends Error {
 }
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
+const DEVICE_PASSKEY_KEY = 'billa_gates_passkey_device'
+
+export function isDevicePasskeyPreferred(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(DEVICE_PASSKEY_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function setDevicePasskeyPreferred(enabled: boolean): void {
+  try {
+    if (typeof window === 'undefined') return
+    if (enabled) {
+      window.localStorage.setItem(DEVICE_PASSKEY_KEY, '1')
+    } else {
+      window.localStorage.removeItem(DEVICE_PASSKEY_KEY)
+    }
+  } catch {
+    // Ignore storage errors in restricted/private browser contexts.
+  }
+}
 
 export function isValidBase64Url(value: string): boolean {
   return value.length > 0 && value.length % 4 !== 1 && BASE64URL_RE.test(value)
@@ -120,14 +142,18 @@ export async function createBrowserPasskey(
 }
 
 export async function getBrowserPasskey(
-  options: PasskeyLoginOptions
+  options: PasskeyLoginOptions,
+  opts?: { signal?: AbortSignal }
 ): Promise<AuthenticationCredentialIn> {
   const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(
     options as unknown as PublicKeyCredentialRequestOptionsJSON
   )
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({ publicKey })
+    credential = await navigator.credentials.get({
+      publicKey,
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    })
   } catch (error) {
     const name = errorName(error)
     if (name === 'NotAllowedError' || name === 'AbortError') {

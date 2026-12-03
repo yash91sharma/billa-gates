@@ -7,6 +7,8 @@ import {
   PasskeyCancelledError,
   createBrowserPasskey,
   defaultDeviceLabel,
+  isDevicePasskeyPreferred,
+  setDevicePasskeyPreferred,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
   usePasskeySupported,
@@ -16,11 +18,13 @@ import { Button } from './ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
+import { Switch } from './ui/switch'
 
 export default function Passkeys() {
   const queryClient = useQueryClient()
   const supported = usePasskeySupported()
   const [label, setLabel] = useState(() => defaultDeviceLabel())
+  const [autoPrompt, setAutoPrompt] = useState(() => isDevicePasskeyPreferred())
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -51,6 +55,8 @@ export default function Passkeys() {
       const credential = await createBrowserPasskey(options)
       createdId = credential.id
       await api.passkeyRegisterFinish(trimmed, credential)
+      setDevicePasskeyPreferred(true)
+      setAutoPrompt(true)
       await queryClient.invalidateQueries({ queryKey: ['passkeys'] })
       toast.success('Passkey saved')
     } catch (err: unknown) {
@@ -70,11 +76,20 @@ export default function Passkeys() {
     setMessage(null)
     try {
       await api.deletePasskey(id)
+      if ((data?.passkeys.length ?? 0) <= 1) {
+        setDevicePasskeyPreferred(false)
+        setAutoPrompt(false)
+      }
       await queryClient.invalidateQueries({ queryKey: ['passkeys'] })
       toast.success('Passkey removed')
     } catch (err: unknown) {
       setMessage(err instanceof Error ? err.message : 'Could not remove passkey.')
     }
+  }
+
+  function handleAutoPromptChange(checked: boolean) {
+    setDevicePasskeyPreferred(checked)
+    setAutoPrompt(checked)
   }
 
   const canRegister = supported === true && Boolean(data?.rp_id)
@@ -123,6 +138,24 @@ export default function Passkeys() {
         )}
 
         {message && <p className="text-sm text-destructive">{message}</p>}
+
+        {supported === true && data && data.passkeys.length > 0 && (
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2.5">
+            <div className="space-y-0.5">
+              <div id="passkey-auto-prompt-label" className="text-sm font-medium">
+                Prompt automatically on this device
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Open the passkey prompt right away on the sign-in screen in this browser.
+              </p>
+            </div>
+            <Switch
+              checked={autoPrompt}
+              onCheckedChange={handleAutoPromptChange}
+              aria-labelledby="passkey-auto-prompt-label"
+            />
+          </div>
+        )}
 
         {data && data.passkeys.length > 0 && (
           <ul className="divide-y divide-border rounded-lg border border-border">

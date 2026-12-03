@@ -19,6 +19,7 @@ vi.mock('../lib/passkeys', async () => {
 describe('Passkeys component', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.clear()
     vi.mocked(passkeyLib.usePasskeySupported).mockReturnValue(true)
   })
 
@@ -91,6 +92,15 @@ describe('Passkeys component', () => {
         expect.objectContaining({ id: 'newCredId1234' })
       )
     })
+    expect(passkeyLib.isDevicePasskeyPreferred()).toBe(true)
+
+    const autoPromptSwitch = screen.getByRole('switch', {
+      name: /prompt automatically on this device/i,
+    })
+    expect(autoPromptSwitch).toBeChecked()
+    await user.click(autoPromptSwitch)
+    expect(autoPromptSwitch).not.toBeChecked()
+    expect(passkeyLib.isDevicePasskeyPreferred()).toBe(false)
 
     await user.click(screen.getByRole('button', { name: /remove/i }))
     await waitFor(() => {
