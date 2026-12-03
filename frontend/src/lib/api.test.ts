@@ -400,3 +400,41 @@ describe('204/202 responses', () => {
     expect(options.method).toBe('POST')
   })
 })
+
+describe('auth headers and 401 handling', () => {
+  it('attaches Authorization Bearer header when a RAM tab token is set', async () => {
+    const { setTabToken, clearTabToken } = await import('./auth')
+    setTabToken('secret-tab-token')
+    try {
+      const fetchMock = mockFetch({ json: () => Promise.resolve([]) })
+      await api.listJobs()
+      const { options } = callArgs(fetchMock)
+      expect((options.headers as Record<string, string>)['Authorization']).toBe(
+        'Bearer secret-tab-token'
+      )
+    } finally {
+      clearTabToken()
+    }
+  })
+
+  it('invokes unauthorized listener on 401 for protected routes but not /auth/login', async () => {
+    const { setUnauthorizedHandler } = await import('./auth')
+    const on401 = vi.fn()
+    setUnauthorizedHandler(on401)
+    try {
+      mockFetch({
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: () => Promise.resolve({ detail: 'Log in first' }),
+      })
+      await expect(api.listJobs()).rejects.toMatchObject({ status: 401 })
+      expect(on401).toHaveBeenCalledTimes(1)
+
+      await expect(api.login('pw-1234567890', '123456')).rejects.toMatchObject({ status: 401 })
+      expect(on401).toHaveBeenCalledTimes(1)
+    } finally {
+      setUnauthorizedHandler(null)
+    }
+  })
+})

@@ -250,3 +250,21 @@ export interface DestinationUsageResponse {
   measured_at: string
   destinations: DestinationUsage[]
 }
+
+export interface AuthState {
+  setup_required: boolean
+  logged_in: boolean
+  has_passkeys: boolean
+  idle_timeout_seconds: number
+  expires_at: string | null
+}
+
+export interface AuthSessionOut extends AuthState {
+  tab_token: string
+}
+
+export interface SetupBeginOut {
+  totp_secret: string
+  otpauth_uri: string
+  qr_svg: string
+}

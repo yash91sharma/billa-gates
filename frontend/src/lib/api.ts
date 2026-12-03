@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  AuthSessionOut,
+  AuthState,
   BackupJob,
   BackupRun,
   DestinationUsageResponse,
@@ -8,21 +10,37 @@ import type {
   RenameDestinationResult,
   ResticUpdateCheck,
   RestoreInstructions,
+  SetupBeginOut,
   Snapshot,
   UnlockResult,
 } from './types'
+import { getTabToken, notifyUnauthorized } from './auth'
 
 const BASE = '/api'
 
+const AUTH_NO_REDIRECT_PREFIXES = ['/auth/login', '/auth/setup/', '/auth/passkey/']
+
+function shouldTriggerUnauthorized(path: string): boolean {
+  return !AUTH_NO_REDIRECT_PREFIXES.some((prefix) => path.startsWith(prefix))
+}
+
 async function rawRequest(path: string, options?: RequestInit): Promise<Response> {
+  const token = getTabToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options?.headers as Record<string, string> | undefined),
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
   const resp = await fetch(`${BASE}${path}`, {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options?.headers as Record<string, string> | undefined),
-    },
+    headers,
   })
   if (!resp.ok) {
+    if (resp.status === 401 && shouldTriggerUnauthorized(path)) {
+      notifyUnauthorized()
+    }
     const err = await resp.json().catch(() => ({ detail: resp.statusText }))
     throw Object.assign(new Error(err.detail ?? resp.statusText), {
       status: resp.status,
@@ -111,3 +129,23 @@ export const testNtfy = () =>
   request<{ ok: boolean; error?: string }>('/settings/test-ntfy', { method: 'POST' })
 export const checkResticUpdate = () => request<ResticUpdateCheck>('/settings/restic-update-check')
 export const getHealth = () => request<HealthStatus>('/health')
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
+export const getAuthState = () => request<AuthState>('/auth/state')
+export const setupBegin = (token: string) =>
+  request<SetupBeginOut>('/auth/setup/begin', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  })
+export const setupFinish = (token: string, password: string, totp_code: string) =>
+  request<AuthSessionOut>('/auth/setup/finish', {
+    method: 'POST',
+    body: JSON.stringify({ token, password, totp_code }),
+  })
+export const login = (password: string, totp_code: string) =>
+  request<AuthSessionOut>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ password, totp_code }),
+  })
+export const logout = (all = false): Promise<void> =>
+  requestVoid(`/auth/logout${all ? '?all=true' : ''}`, { method: 'POST' })

@@ -29,8 +29,13 @@ async def engine():
 
 @pytest.fixture(autouse=True)
 def _patch_backup_runner_engine(engine):
-    """Auto-patch backup_runner.engine with test engine for all tests."""
-    with patch("app.services.backup_runner.engine", engine):
+    """Auto-patch DB handles so no test touches /app/data/billa-gates.db."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    with (
+        patch("app.services.backup_runner.engine", engine),
+        patch("app.main.async_session_maker", factory),
+        patch("app.main.ensure_db_permissions"),
+    ):
         yield
 
 
@@ -109,7 +114,42 @@ async def db_session(engine) -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def client(engine) -> AsyncGenerator[AsyncClient, None]:
-    from app.api.deps import get_session
+    from app.api.deps import get_session, get_session_factory, require_session
+    from app.main import app
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def _override_session():
+        async with factory() as s:
+            yield s
+
+    async def _noop_require_session():
+        return None
+
+    app.dependency_overrides[get_session] = _override_session
+    app.dependency_overrides[get_session_factory] = lambda: factory
+    app.dependency_overrides[require_session] = _noop_require_session
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as ac:
+        yield ac
+
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def auth_runtime():
+    from app.auth.setup_token import SetupToken
+    from app.auth.state import AuthRuntime
+
+    return AuthRuntime(setup_token=SetupToken.for_startup(admin_exists=False))
+
+
+@pytest_asyncio.fixture
+async def anon_client(engine, auth_runtime) -> AsyncGenerator[AsyncClient, None]:
+    """Unauthenticated HTTPS client that exercises real `require_session`."""
+    from app.api.deps import get_auth_runtime, get_session, get_session_factory
     from app.main import app
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -119,9 +159,11 @@ async def client(engine) -> AsyncGenerator[AsyncClient, None]:
             yield s
 
     app.dependency_overrides[get_session] = _override_session
+    app.dependency_overrides[get_session_factory] = lambda: factory
+    app.dependency_overrides[get_auth_runtime] = lambda: auth_runtime
 
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        transport=ASGITransport(app=app), base_url="https://test"
     ) as ac:
         yield ac
 

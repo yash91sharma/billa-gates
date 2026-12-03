@@ -10,3 +10,6 @@ apscheduler>=3.11.3
 pydantic-settings>=2.16.3
 httpx>=0.28.1
 cryptography>=50.0.2
+argon2-cffi>=25.1.0
+pyotp>=2.12.1
+segno>=1.6.6

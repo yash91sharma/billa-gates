@@ -20,6 +20,7 @@ from app.db.models import AppSettings
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["settings"])
+health_router = APIRouter(tags=["health"])
 
 # GitHub releases API endpoint for restic.
 _GITHUB_RESTIC_URL = "https://api.github.com/repos/restic/restic/releases/latest"
@@ -216,7 +217,7 @@ async def restic_update_check(
 # ── GET /api/health ───────────────────────────────────────────────────────────
 
 
-@router.get("/health", response_model=HealthResponse)
+@health_router.get("/health", response_model=HealthResponse)
 @log_call
 async def health(session: AsyncSession = Depends(get_session)) -> HealthResponse:
     """Return scheduler state, restic version, and DB liveness.

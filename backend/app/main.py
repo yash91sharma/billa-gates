@@ -10,14 +10,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.api.deps import require_session
 from app.api.headers import SecurityHeadersMiddleware
-from app.api.routes import jobs, mounts, runs
+from app.api.routes import auth, jobs, mounts, runs
 from app.api.routes import settings as settings_router
+from app.auth.admin import has_admin
+from app.auth.setup_token import SetupToken
+from app.auth.state import AuthRuntime
 from app.core import config as config_module
 from app.core.crypto import reseal_secrets
 from app.core.logging import RequestLoggingMiddleware, get_logger, setup_logging
@@ -27,7 +31,7 @@ from app.db.database import async_session_maker, ensure_db_permissions
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Run startup tasks (logging, DB hardening, secret re-seal, scheduler)."""
+    """Run startup tasks (logging, DB hardening, secret re-seal, auth, scheduler)."""
     setup_logging()
     logger = get_logger(__name__)
     try:
@@ -35,6 +39,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except OSError as exc:
         logger.warning("could not enforce DB permissions: %s", exc)
     await reseal_secrets(async_session_maker, config_module.settings.bg_secret_key)
+    admin_exists = await has_admin(async_session_maker)
+    app.state.auth = AuthRuntime(
+        setup_token=SetupToken.for_startup(admin_exists=admin_exists)
+    )
     logger.info("billa-gates startup: initialising scheduler")
     await start_scheduler()
     logger.info("billa-gates ready")
@@ -79,10 +87,13 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # ── API routers ───────────────────────────────────────────────────────────────
 
-app.include_router(jobs.router, prefix="/api")
-app.include_router(runs.router, prefix="/api")
-app.include_router(mounts.router, prefix="/api")
-app.include_router(settings_router.router, prefix="/api")
+_protected = [Depends(require_session)]
+app.include_router(settings_router.health_router, prefix="/api")
+app.include_router(auth.router, prefix="/api")
+app.include_router(jobs.router, prefix="/api", dependencies=_protected)
+app.include_router(runs.router, prefix="/api", dependencies=_protected)
+app.include_router(mounts.router, prefix="/api", dependencies=_protected)
+app.include_router(settings_router.router, prefix="/api", dependencies=_protected)
 
 # ── Static files (built React bundle) ────────────────────────────────────────
 

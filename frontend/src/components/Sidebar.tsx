@@ -3,13 +3,17 @@ import {
   ExternalLink,
   HardDrive,
   LayoutDashboard,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
 } from 'lucide-react'
 import type { ComponentType, SVGProps } from 'react'
-import { Link, NavLink } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import billaLogo from '@/assets/billa.png'
+import * as api from '@/lib/api'
+import { clearTabToken } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 
@@ -48,6 +52,21 @@ export interface SidebarProps {
 
 export default function Sidebar({ expanded, onToggle, onNavigate }: SidebarProps) {
   const ToggleIcon = expanded ? PanelLeftClose : PanelLeftOpen
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+
+  async function handleLogout() {
+    try {
+      await api.logout()
+    } catch {
+      // Best-effort server logout; always lock locally.
+    } finally {
+      clearTabToken()
+      queryClient.clear()
+      onNavigate?.()
+      navigate('/login', { replace: true })
+    }
+  }
   return (
     <TooltipProvider delayDuration={200}>
       <div className="flex h-full flex-col">
@@ -90,7 +109,8 @@ export default function Sidebar({ expanded, onToggle, onNavigate }: SidebarProps
             backup misbehaves, and it is otherwise nowhere in the UI — so the
             report link sits directly above it, where the number it needs is
             already on screen. */}
-        <div className="border-t border-border p-2">
+        <div className="border-t border-border p-2 space-y-1">
+          <LogoutButton expanded={expanded} onClick={handleLogout} />
           <IssueLink expanded={expanded} />
           <div
             className={cn(
@@ -116,6 +136,34 @@ export default function Sidebar({ expanded, onToggle, onNavigate }: SidebarProps
  * mobile drawer behind it would leave the user back on a page they never asked
  * to return to.
  */
+function LogoutButton({ expanded, onClick }: { expanded: boolean; onClick: () => void }) {
+  const button = (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={expanded ? undefined : 'Log out'}
+      className={cn(
+        'flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+        expanded ? 'justify-start' : 'justify-center'
+      )}
+    >
+      <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
+      {expanded && <span>Log out</span>}
+    </button>
+  )
+
+  if (expanded) {
+    return button
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="right">Log out</TooltipContent>
+    </Tooltip>
+  )
+}
+
 function IssueLink({ expanded }: { expanded: boolean }) {
   const link = (
     <a

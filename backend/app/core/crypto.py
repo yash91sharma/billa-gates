@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger, log_call
-from app.db.models import BackupJob
+from app.db.models import ADMIN_ID, Admin, BackupJob
 
 logger = get_logger(__name__)
 
@@ -81,6 +81,14 @@ async def reseal_secrets(
                 if sealed is not None:
                     job.restic_password = sealed
                     updated += 1
+
+            admin = await session.get(Admin, ADMIN_ID)
+            if admin is not None:
+                sealed = _reseal_value(admin.totp_secret, key)
+                if sealed is not None:
+                    admin.totp_secret = sealed
+                    updated += 1
+
             if updated:
                 await session.commit()
     except SecretKeyError as error:

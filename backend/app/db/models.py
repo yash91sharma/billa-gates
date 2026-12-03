@@ -283,3 +283,33 @@ class AppSettings(Base):
     metadata_timeout_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=600
     )
+
+
+ADMIN_ID = 1
+
+
+class Admin(Base):
+    """Single-admin credentials, TOTP secret, and WebAuthn user handle."""
+
+    __tablename__ = "admin"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=ADMIN_ID)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    totp_secret: Mapped[str] = mapped_column(String(512), nullable=False)
+    last_totp_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    passkey_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow
+    )
+
+
+class AuthSession(Base):
+    """Per-tab split-token session bound to an HttpOnly browser cookie."""
+
+    __tablename__ = "auth_session"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

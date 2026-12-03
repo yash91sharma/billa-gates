@@ -484,3 +484,45 @@ async def test_migration_enum_values_match_orm():
             f"only-in-migration={declared[name] - orm_values} "
             f"only-in-orm={orm_values - declared[name]}"
         )
+
+
+@pytest.mark.asyncio
+async def test_migration_004_creates_and_drops_auth_tables():
+    """004 adds admin and auth_session tables and downgrades cleanly."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test.db"
+        db_url = f"sqlite:///{db_path}"
+
+        cfg = Config(Path(__file__).parent.parent / "alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.upgrade(cfg, "004")
+
+        eng = sa.create_engine(db_url, echo=False)
+        insp = inspect(eng)
+        assert {"admin", "auth_session"}.issubset(set(insp.get_table_names()))
+        admin_cols = {c["name"] for c in insp.get_columns("admin")}
+        assert {
+            "id",
+            "password_hash",
+            "totp_secret",
+            "last_totp_step",
+            "passkey_user_id",
+            "created_at",
+        } == admin_cols
+        session_cols = {c["name"] for c in insp.get_columns("auth_session")}
+        assert {
+            "token_hash",
+            "browser_hash",
+            "created_at",
+            "expires_at",
+            "last_seen_at",
+        } == session_cols
+        eng.dispose()
+
+        command.downgrade(cfg, "003")
+        eng2 = sa.create_engine(db_url, echo=False)
+        tables_after = set(inspect(eng2).get_table_names())
+        assert "admin" not in tables_after
+        assert "auth_session" not in tables_after
+        assert "backup_jobs" in tables_after
+        eng2.dispose()
