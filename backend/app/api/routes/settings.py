@@ -14,6 +14,7 @@ from app.api.schemas.settings import (
 )
 from app.core import scheduler as scheduler_module
 from app.core.logging import get_logger, log_call
+from app.core.net import safe_async_transport
 from app.db.models import AppSettings
 
 logger = get_logger(__name__)
@@ -190,7 +191,9 @@ async def restic_update_check(
         return ResticUpdateCheck(current=None, latest=None, update_available=None)
 
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(
+            transport=safe_async_transport(), timeout=10.0
+        ) as client:
             resp = await client.get(_GITHUB_RESTIC_URL)
         tag = resp.json().get("tag_name", "")
         latest = tag.lstrip("v") or None
