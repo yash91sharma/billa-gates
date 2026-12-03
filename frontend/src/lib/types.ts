@@ -268,6 +268,76 @@ export interface KeepaliveOut {
   idle_timeout_seconds: number
 }
 
+export interface PasskeyDescriptor {
+  id: string
+  type: 'public-key'
+  transports?: string[]
+}
+
+export interface PasskeyRegisterOptions {
+  rp: { id: string; name: string }
+  user: { id: string; name: string; displayName: string }
+  challenge: string
+  pubKeyCredParams: Array<{ type: 'public-key'; alg: number }>
+  timeout: number
+  excludeCredentials: PasskeyDescriptor[]
+  authenticatorSelection: {
+    residentKey: 'discouraged' | 'preferred' | 'required'
+    requireResidentKey: boolean
+    userVerification: 'discouraged' | 'preferred' | 'required'
+  }
+  attestation: string
+}
+
+export interface PasskeyLoginOptions {
+  challenge: string
+  timeout: number
+  rpId: string
+  allowCredentials: PasskeyDescriptor[]
+  userVerification: 'discouraged' | 'preferred' | 'required'
+}
+
+export interface RegistrationCredentialIn {
+  id: string
+  rawId: string
+  type: 'public-key'
+  authenticatorAttachment?: string | null
+  response: {
+    clientDataJSON: string
+    attestationObject: string
+    transports?: string[] | null
+  }
+}
+
+export interface AuthenticationCredentialIn {
+  id: string
+  rawId: string
+  type: 'public-key'
+  authenticatorAttachment?: string | null
+  response: {
+    clientDataJSON: string
+    authenticatorData: string
+    signature: string
+    userHandle?: string | null
+  }
+}
+
+export interface PasskeyItem {
+  id: number
+  credential_id: string
+  label: string
+  rp_id: string
+  backed_up: boolean
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface PasskeyState {
+  rp_id: string | null
+  user_id: string
+  passkeys: PasskeyItem[]
+}
+
 export interface SetupBeginOut {
   totp_secret: string
   otpauth_uri: string

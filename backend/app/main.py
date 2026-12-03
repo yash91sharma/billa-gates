@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.deps import require_session
 from app.api.headers import SecurityHeadersMiddleware
-from app.api.routes import auth, jobs, mounts, runs
+from app.api.routes import auth, jobs, mounts, passkeys, runs
 from app.api.routes import settings as settings_router
 from app.auth.admin import has_admin
 from app.auth.setup_token import SetupToken
@@ -94,6 +94,7 @@ app.include_router(jobs.router, prefix="/api", dependencies=_protected)
 app.include_router(runs.router, prefix="/api", dependencies=_protected)
 app.include_router(mounts.router, prefix="/api", dependencies=_protected)
 app.include_router(settings_router.router, prefix="/api", dependencies=_protected)
+app.include_router(passkeys.router, prefix="/api", dependencies=_protected)
 
 # ── Static files (built React bundle) ────────────────────────────────────────
 

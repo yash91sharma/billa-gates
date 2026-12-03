@@ -526,3 +526,38 @@ async def test_migration_004_creates_and_drops_auth_tables():
         assert "auth_session" not in tables_after
         assert "backup_jobs" in tables_after
         eng2.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migration_005_creates_and_drops_passkey_table():
+    """005 adds the passkey table and downgrades cleanly."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test.db"
+        db_url = f"sqlite:///{db_path}"
+
+        cfg = Config(Path(__file__).parent.parent / "alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.upgrade(cfg, "005")
+
+        eng = sa.create_engine(db_url, echo=False)
+        insp = inspect(eng)
+        assert "passkey" in set(insp.get_table_names())
+        cols = {c["name"] for c in insp.get_columns("passkey")}
+        assert {
+            "id",
+            "credential_id",
+            "public_key",
+            "sign_count",
+            "rp_id",
+            "transports",
+            "backed_up",
+            "label",
+            "created_at",
+            "last_used_at",
+        } == cols
+        eng.dispose()
+
+        command.downgrade(cfg, "004")
+        eng2 = sa.create_engine(db_url, echo=False)
+        assert "passkey" not in set(inspect(eng2).get_table_names())
+        eng2.dispose()

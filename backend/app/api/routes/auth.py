@@ -15,8 +15,21 @@ from app.api.deps import (
     clear_browser_cookie,
     set_browser_cookie,
 )
+from app.api.routes.passkeys import (
+    AuthenticationCredentialIn,
+    PasskeyLoginOptionsOut,
+)
 from app.auth import sessions, totp
 from app.auth.admin import create_admin, has_admin, load_admin, use_totp_step
+from app.auth.passkeys import (
+    PasskeyError,
+    PasskeyNotFoundError,
+    begin_authentication,
+    finish_authentication,
+    has_passkeys,
+    rp_id_from_host,
+    webauthn_origin,
+)
 from app.auth.password import MIN_LENGTH, hash_password, verify_password
 from app.auth.state import AuthRuntime
 from app.core import config as config_module
@@ -28,6 +41,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 IDLE_TIMEOUT_SECONDS = int(sessions.MAX_IDLE.total_seconds())
 LOGIN_FAILED = "The password or the TOTP code is not correct"
+PASSKEY_LOGIN_FAILED = "Passkey login failed. Try again or use password and TOTP."
 
 
 class AuthState(BaseModel):
@@ -152,7 +166,9 @@ async def state(
     return AuthState(
         setup_required=not await has_admin(factory),
         logged_in=row is not None,
-        has_passkeys=False,
+        has_passkeys=await has_passkeys(
+            factory, rp_id_from_host(request.headers.get("host"))
+        ),
         expires_at=expires_at,
     )
 
@@ -211,6 +227,7 @@ async def setup_finish(
 @log_call
 async def login(
     body: LoginIn,
+    request: Request,
     factory: SessionFactoryDep,
     runtime: AuthRuntimeDep,
     response: Response,
@@ -243,7 +260,72 @@ async def login(
 
         runtime.login_limit.success()
         logger.info("admin login succeeded")
-        return await _issue_session(factory, response, bg_browser, has_keys=False)
+        return await _issue_session(
+            factory,
+            response,
+            bg_browser,
+            has_keys=await has_passkeys(
+                factory, rp_id_from_host(request.headers.get("host"))
+            ),
+        )
+
+
+@router.post("/passkey/begin", response_model=PasskeyLoginOptionsOut)
+@log_call
+async def passkey_login_begin(
+    request: Request,
+    factory: SessionFactoryDep,
+    runtime: AuthRuntimeDep,
+) -> PasskeyLoginOptionsOut:
+    """Create a one-time WebAuthn challenge for 1-tap passkey login."""
+    check_limit(runtime)
+    retry_after = runtime.passkey_begin_limit.take()
+    if retry_after is not None:
+        raise _too_many_attempts(retry_after)
+    if not await has_admin(factory):
+        raise HTTPException(status_code=409, detail="Set up the admin first")
+    try:
+        rp_id, expected_origin = webauthn_origin(
+            request.headers.get("origin"), request.headers.get("host")
+        )
+        options = await begin_authentication(
+            factory, runtime.passkey_challenges, rp_id, expected_origin
+        )
+    except PasskeyError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    return PasskeyLoginOptionsOut.model_validate(options)
+
+
+@router.post("/passkey/finish", response_model=AuthSessionOut)
+@log_call
+async def passkey_login_finish(
+    body: AuthenticationCredentialIn,
+    factory: SessionFactoryDep,
+    runtime: AuthRuntimeDep,
+    response: Response,
+    bg_browser: BrowserCookie = None,
+) -> AuthSessionOut:
+    """Verify a WebAuthn passkey assertion and start a per-tab session."""
+    with auth_attempt(runtime):
+        check_limit(runtime)
+        if not await has_admin(factory):
+            raise HTTPException(status_code=409, detail="Set up the admin first")
+        try:
+            await finish_authentication(
+                factory,
+                runtime.passkey_challenges,
+                body.model_dump(exclude_none=True),
+            )
+        except PasskeyNotFoundError:
+            runtime.login_limit.failure()
+            raise HTTPException(status_code=404, detail="Passkey not found") from None
+        except PasskeyError:
+            runtime.login_limit.failure()
+            raise HTTPException(status_code=401, detail=PASSKEY_LOGIN_FAILED) from None
+
+        runtime.login_limit.success()
+        logger.info("passkey login succeeded")
+        return await _issue_session(factory, response, bg_browser, has_keys=True)
 
 
 @router.post("/keepalive", response_model=KeepaliveOut)

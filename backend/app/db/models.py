@@ -313,3 +313,24 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class Passkey(Base):
+    """Registered WebAuthn / FIDO2 credential for 1-tap passkey login."""
+
+    __tablename__ = "passkey"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    credential_id: Mapped[str] = mapped_column(
+        String(1024), nullable=False, unique=True
+    )
+    public_key: Mapped[str] = mapped_column(String(2048), nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rp_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    transports: Mapped[List[str]] = mapped_column(JSON, nullable=False, default=list)
+    backed_up: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    label: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow
+    )
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

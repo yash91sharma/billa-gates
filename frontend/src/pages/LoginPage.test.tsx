@@ -72,4 +72,58 @@ describe('LoginPage', () => {
       expect(screen.getByText(/password or the totp code is not correct/i)).toBeInTheDocument()
     })
   })
+
+  it('shows 1-tap passkey login when has_passkeys is true and browser supports it', async () => {
+    const passkeyLib = await import('../lib/passkeys')
+    vi.spyOn(passkeyLib, 'usePasskeySupported').mockReturnValue(true)
+    vi.spyOn(passkeyLib, 'getBrowserPasskey').mockResolvedValue({
+      id: 'cred1234',
+      rawId: 'cred1234',
+      type: 'public-key',
+      response: {
+        clientDataJSON: 'cdj',
+        authenticatorData: 'ad',
+        signature: 'sig',
+      },
+    })
+    vi.mocked(api.getAuthState).mockResolvedValue({
+      setup_required: false,
+      logged_in: false,
+      has_passkeys: true,
+      idle_timeout_seconds: 300,
+      expires_at: null,
+    })
+    vi.mocked(api.passkeyLoginBegin).mockResolvedValue({
+      challenge: 'ch1234',
+      timeout: 60000,
+      rpId: 'bg.example.com',
+      allowCredentials: [],
+      userVerification: 'required',
+    })
+    vi.mocked(api.passkeyLoginFinish).mockResolvedValue({
+      setup_required: false,
+      logged_in: true,
+      has_passkeys: true,
+      idle_timeout_seconds: 300,
+      expires_at: '2026-12-03T20:05:00Z',
+      tab_token: 'passkey-ram-token',
+    })
+
+    const user = userEvent.setup()
+    renderWithProviders(
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/" element={<div>Dashboard Home</div>} />
+      </Routes>,
+      { route: '/login' }
+    )
+
+    const btn = await screen.findByRole('button', { name: /use a passkey/i })
+    await user.click(btn)
+
+    await waitFor(() => {
+      expect(screen.getByText('Dashboard Home')).toBeInTheDocument()
+    })
+    expect(getTabToken()).toBe('passkey-ram-token')
+  })
 })

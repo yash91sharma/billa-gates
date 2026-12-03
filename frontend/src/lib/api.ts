@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AuthenticationCredentialIn,
   AuthSessionOut,
   AuthState,
   BackupJob,
@@ -8,6 +9,11 @@ import type {
   HealthStatus,
   JobCommand,
   KeepaliveOut,
+  PasskeyItem,
+  PasskeyLoginOptions,
+  PasskeyRegisterOptions,
+  PasskeyState,
+  RegistrationCredentialIn,
   RenameDestinationResult,
   ResticUpdateCheck,
   RestoreInstructions,
@@ -151,3 +157,22 @@ export const login = (password: string, totp_code: string) =>
 export const keepalive = () => request<KeepaliveOut>('/auth/keepalive', { method: 'POST' })
 export const logout = (all = false): Promise<void> =>
   requestVoid(`/auth/logout${all ? '?all=true' : ''}`, { method: 'POST' })
+
+// ── Passkeys (WebAuthn / FIDO2) ──────────────────────────────────────────────
+export const getPasskeys = () => request<PasskeyState>('/passkeys')
+export const passkeyRegisterBegin = () =>
+  request<PasskeyRegisterOptions>('/passkeys/begin', { method: 'POST' })
+export const passkeyRegisterFinish = (label: string, credential: RegistrationCredentialIn) =>
+  request<PasskeyItem>('/passkeys/finish', {
+    method: 'POST',
+    body: JSON.stringify({ label, credential }),
+  })
+export const deletePasskey = (id: number): Promise<void> =>
+  requestVoid(`/passkeys/${id}`, { method: 'DELETE' })
+export const passkeyLoginBegin = () =>
+  request<PasskeyLoginOptions>('/auth/passkey/begin', { method: 'POST' })
+export const passkeyLoginFinish = (credential: AuthenticationCredentialIn) =>
+  request<AuthSessionOut>('/auth/passkey/finish', {
+    method: 'POST',
+    body: JSON.stringify(credential),
+  })

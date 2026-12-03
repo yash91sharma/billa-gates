@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import * as api from '../lib/api'
 import FieldLabel, { HelpIcon, helpId, labelId, type FieldHelp } from '../components/FieldLabel'
 import PageHeader from '../components/PageHeader'
+import Passkeys from '../components/Passkeys'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
@@ -563,6 +564,8 @@ export default function Settings() {
             {renameError && <p className="mt-2 text-sm text-destructive">{renameError}</p>}
           </CardContent>
         </Card>
+
+        <Passkeys />
       </div>
     </TooltipProvider>
   )
