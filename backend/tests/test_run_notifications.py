@@ -1,31 +1,16 @@
-"""Tests for app/services/run_notifications.py — settings snapshot + pushes.
-
-Two things are being pinned here. First, that a push is gated on its own
-per-event flag *and* a configured topic — the settings page exposes five
-independent switches and an operator who turns one off expects silence from
-that event only. Second, that a notification failure can never reach the
-pipeline: ntfy is a side-effect, and an exception escaping a push would strand
-the run row at status=running, which locks the job out of every future trigger.
-
-Before this module the settings were carried through the pipeline as a plain
-dict of 11 keys read back with `cast(str | None, settings.get("ntfy_topic"))` at
-a dozen call sites, where a mistyped key silently disabled a notification
-instead of failing.
-"""
+"""Tests for app/services/run_notifications.py — settings snapshot + Web Push."""
 
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import AppSettings
+from app.services.push import PushMessage
 from app.services.run_notifications import RunNotifier, RunSettings
 
 ALL_EVENTS_ON = dict(
-    ntfy_server_url="https://ntfy.sh",
-    ntfy_topic="alerts",
-    ntfy_token="tok",
     notify_on_start=True,
     notify_on_success=True,
     notify_on_failure=True,
@@ -46,20 +31,19 @@ async def _seed_settings(factory, **overrides) -> None:
 
 
 def _notifier(**overrides) -> tuple[RunNotifier, AsyncMock]:
+    run_path = overrides.pop("run_path", "/runs/r1")
     settings = RunSettings(**{**ALL_EVENTS_ON, **overrides})
-    sender = AsyncMock()
-    return RunNotifier(settings, "Photos"), sender
-
-
-# ── RunSettings.load ──────────────────────────────────────────────────────────
+    sender = AsyncMock(return_value="sent")
+    fake_factory = MagicMock()
+    return (
+        RunNotifier(settings, "Photos", factory=fake_factory, run_path=run_path),
+        sender,
+    )
 
 
 async def test_load_reads_the_settings_row(factory):
     await _seed_settings(
         factory,
-        ntfy_server_url="https://push.example",
-        ntfy_topic="backups",
-        ntfy_token="secret",
         notify_on_start=False,
         default_job_timeout_hours=6,
         auto_unlock=False,
@@ -68,9 +52,6 @@ async def test_load_reads_the_settings_row(factory):
 
     settings = await RunSettings.load(factory)
 
-    assert settings.ntfy_server_url == "https://push.example"
-    assert settings.ntfy_topic == "backups"
-    assert settings.ntfy_token == "secret"
     assert settings.notify_on_start is False
     assert settings.default_job_timeout_hours == 6
     assert settings.auto_unlock is False
@@ -78,31 +59,20 @@ async def test_load_reads_the_settings_row(factory):
 
 
 async def test_load_without_a_settings_row_is_silent_but_usable(factory):
-    """A run can fire before startup has seeded AppSettings. It must still run
-    — with the same defaults the app ships — and must not try to push to a
-    server nobody configured."""
     settings = await RunSettings.load(factory)
 
-    assert settings.ntfy_topic is None
     assert settings.notify_on_failure is False
     assert settings.default_job_timeout_hours == 24
     assert settings.auto_unlock is True
     assert settings.metadata_timeout_seconds == 600
 
 
-# ── Gating ────────────────────────────────────────────────────────────────────
-
-
-async def test_no_push_without_a_topic():
-    """Every gate is "flag AND topic": the flags default on, so an install that
-    has never configured ntfy would otherwise attempt a push on every run."""
-    notifier, sender = _notifier(ntfy_topic="")
-
-    with patch("app.services.run_notifications.send_notification", sender):
-        await notifier.backup_started("documents", "main")
-        await notifier.backup_succeeded(12, 3)
+async def test_no_push_without_factory():
+    settings = RunSettings(**ALL_EVENTS_ON)
+    notifier = RunNotifier(settings, "Photos", factory=None)
+    sender = AsyncMock()
+    with patch("app.services.run_notifications.send_all", sender):
         await notifier.failed("boom")
-
     sender.assert_not_called()
 
 
@@ -121,166 +91,160 @@ async def test_no_push_without_a_topic():
 async def test_each_event_is_gated_on_its_own_flag(flag, call):
     notifier, sender = _notifier(**{flag: False})
 
-    with patch("app.services.run_notifications.send_notification", sender):
+    with patch("app.services.run_notifications.send_all", sender):
         await call(notifier)
 
     sender.assert_not_called()
 
 
 async def test_the_other_flags_do_not_gate_an_event():
-    """Turning success pushes off must not silence failures."""
     notifier, sender = _notifier(
         notify_on_start=False, notify_on_success=False, notify_on_warning=False
     )
 
-    with patch("app.services.run_notifications.send_notification", sender):
+    with patch("app.services.run_notifications.send_all", sender):
         await notifier.failed("boom")
 
     sender.assert_called_once()
 
 
-# ── Message content ───────────────────────────────────────────────────────────
-
-
-async def _sent(coro_factory, **overrides) -> tuple:
+async def _sent(coro_factory, **overrides) -> PushMessage:
     notifier, sender = _notifier(**overrides)
-    with patch("app.services.run_notifications.send_notification", sender):
+    with patch("app.services.run_notifications.send_all", sender):
         await coro_factory(notifier)
     sender.assert_called_once()
-    return sender.call_args
-
-
-async def test_push_carries_the_server_and_token_from_settings():
-    args = await _sent(lambda n: n.failed("boom"))
-    assert args[0][0] == "https://ntfy.sh"
-    assert args[0][1] == "alerts"
-    assert args[1]["token"] == "tok"
+    return sender.call_args.args[0]
 
 
 @pytest.mark.parametrize(
-    "call,title",
+    "call,title,priority",
     (
-        (lambda n: n.backup_started("documents", "main"), "Starting backup: Photos"),
-        (lambda n: n.backup_succeeded(12, 3), "Backup succeeded: Photos"),
+        (
+            lambda n: n.backup_started("documents", "main"),
+            "Starting backup: Photos",
+            "default",
+        ),
+        (
+            lambda n: n.backup_succeeded(12, 3),
+            "Backup succeeded: Photos",
+            "default",
+        ),
         (
             lambda n: n.backup_warned(12, ["nope"]),
             "Backup completed with warnings: Photos",
+            "high",
         ),
-        (lambda n: n.failed("boom"), "Backup failed: Photos"),
-        (lambda n: n.failed("boom", kind_label="Prune"), "Prune failed: Photos"),
-        (lambda n: n.canceled(12, kind_label="Backup"), "Backup canceled: Photos"),
+        (lambda n: n.failed("boom"), "Backup failed: Photos", "high"),
+        (
+            lambda n: n.failed("boom", kind_label="Prune"),
+            "Prune failed: Photos",
+            "high",
+        ),
+        (
+            lambda n: n.canceled(12, kind_label="Backup"),
+            "Backup canceled: Photos",
+            "high",
+        ),
         (
             lambda n: n.canceled(12, kind_label="Verification"),
             "Verification canceled: Photos",
+            "high",
         ),
         (
             lambda n: n.verification_started("full"),
             "Verification started: Photos",
+            "default",
         ),
         (
             lambda n: n.verification_finished(passed=True),
             "Verification passed: Photos",
+            "default",
         ),
         (
             lambda n: n.verification_finished(passed=False),
             "Verification failed: Photos",
+            "high",
         ),
     ),
 )
-async def test_titles_name_the_job_and_the_outcome(call, title):
-    """The title is all a phone shows on the lock screen — it has to say which
-    job and what happened without being opened."""
-    args = await _sent(call)
-    assert args[0][2] == title
+async def test_titles_and_priority_name_the_job_and_outcome(call, title, priority):
+    msg = await _sent(call, run_path="/runs/abc")
+    assert msg.title == title
+    assert msg.priority == priority
+    assert msg.path == "/runs/abc"
 
 
 async def test_warning_body_lists_every_reason_that_applied():
-    """A run can be a warning because files were unreadable, because retention
-    failed, or both — a body hardcoded to one of them misinforms."""
-    args = await _sent(
+    msg = await _sent(
         lambda n: n.backup_warned(
             90, ["some files could not be read", "retention failed"]
         )
     )
-    body = args[0][3]
-    assert "some files could not be read" in body
-    assert "retention failed" in body
-    assert "90" in body
+    assert "some files could not be read" in msg.body
+    assert "retention failed" in msg.body
+    assert "90" in msg.body
 
 
 async def test_failure_body_is_truncated_to_a_push_sized_excerpt():
-    args = await _sent(lambda n: n.failed("x" * 5000))
-    assert len(args[0][3]) == 200
+    msg = await _sent(lambda n: n.failed("x" * 5000))
+    assert len(msg.body) == 200
 
 
 async def test_failure_body_falls_back_when_there_is_no_message():
-    args = await _sent(lambda n: n.failed(""))
-    assert args[0][3] == "Unknown error"
+    msg = await _sent(lambda n: n.failed(""))
+    assert msg.body == "Unknown error"
 
 
 async def test_failure_body_fallback_can_name_the_step():
-    args = await _sent(
+    msg = await _sent(
         lambda n: n.failed("", fallback="Unknown error during init check")
     )
-    assert args[0][3] == "Unknown error during init check"
+    assert msg.body == "Unknown error during init check"
 
 
-# ── Failures never reach the pipeline ─────────────────────────────────────────
-
-
-async def test_a_broken_ntfy_server_cannot_fail_a_run():
-    """The lock-up this prevents: an exception here escapes the pipeline, the
-    run row stays at status=running, and the overlap check then skips every
-    future trigger of that job."""
+async def test_a_broken_push_relay_cannot_fail_a_run():
     notifier, _ = _notifier()
     exploding = AsyncMock(side_effect=RuntimeError("connection refused"))
 
-    with patch("app.services.run_notifications.send_notification", exploding):
+    with patch("app.services.run_notifications.send_all", exploding):
         await notifier.failed("boom")
 
     exploding.assert_called_once()
 
 
-async def test_a_broken_ntfy_server_is_logged(caplog):
+async def test_a_broken_push_relay_is_logged(caplog):
     notifier, _ = _notifier()
     exploding = AsyncMock(side_effect=RuntimeError("connection refused"))
 
-    with patch("app.services.run_notifications.send_notification", exploding):
+    with patch("app.services.run_notifications.send_all", exploding):
         await notifier.backup_succeeded(1, 1)
 
-    assert "send_notification failed" in caplog.text
-
-
-# ── The settings snapshot is a snapshot ───────────────────────────────────────
+    assert "send_all failed" in caplog.text
 
 
 async def test_settings_are_frozen():
-    """Loaded once at the top of a pipeline and read for the rest of a run that
-    may last hours; a step that could rewrite them would make the completion
-    push disagree with the start push."""
     settings = RunSettings(**ALL_EVENTS_ON)
     with pytest.raises(Exception):
-        settings.ntfy_topic = "somewhere-else"  # type: ignore[misc]
+        settings.notify_on_failure = False  # type: ignore[misc]
 
 
 async def test_notifier_is_built_from_settings_for_one_job():
     settings = RunSettings(**ALL_EVENTS_ON)
-    notifier = settings.notifier("Documents")
-    sender = AsyncMock()
+    notifier = settings.notifier("Documents", factory=MagicMock(), run_path="/runs/1")
+    sender = AsyncMock(return_value="sent")
 
-    with patch("app.services.run_notifications.send_notification", sender):
+    with patch("app.services.run_notifications.send_all", sender):
         await notifier.failed("boom")
 
-    assert sender.call_args[0][2] == "Backup failed: Documents"
+    assert sender.call_args.args[0].title == "Backup failed: Documents"
 
 
 async def test_uuid_job_names_are_not_special_cased():
-    """Guard against anyone deciding to format the title from an id instead."""
     name = str(uuid.uuid4())
     settings = RunSettings(**ALL_EVENTS_ON)
-    sender = AsyncMock()
+    sender = AsyncMock(return_value="sent")
 
-    with patch("app.services.run_notifications.send_notification", sender):
-        await settings.notifier(name).failed("boom")
+    with patch("app.services.run_notifications.send_all", sender):
+        await settings.notifier(name, factory=MagicMock()).failed("boom")
 
-    assert name in sender.call_args[0][2]
+    assert name in sender.call_args.args[0].title

@@ -8,7 +8,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger, log_call
-from app.db.models import ADMIN_ID, Admin, AuthSession, Passkey, _utcnow
+from app.db.models import (
+    ADMIN_ID,
+    Admin,
+    AuthSession,
+    Passkey,
+    PushSubscription,
+    _utcnow,
+)
 
 logger = get_logger(__name__)
 
@@ -82,6 +89,7 @@ async def reset_admin(factory: async_sessionmaker[AsyncSession]) -> None:
     async with factory() as session:
         await session.execute(delete(AuthSession))
         await session.execute(delete(Passkey))
+        await session.execute(delete(PushSubscription))
         await session.execute(delete(Admin))
         await session.commit()
     logger.warning("admin credentials and sessions were reset")

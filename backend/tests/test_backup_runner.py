@@ -54,8 +54,6 @@ async def _setup_job(engine, **overrides):
     async with factory() as s:
         settings = AppSettings(
             id=1,
-            ntfy_server_url="https://ntfy.sh",
-            ntfy_topic="",
             notify_on_start=True,
             notify_on_success=True,
             notify_on_failure=True,
@@ -148,7 +146,7 @@ async def test_step4_repo_exists_proceeds(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -194,7 +192,7 @@ async def test_step4_repo_not_found_fails_and_never_inits(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -265,7 +263,6 @@ async def test_step4_init_failure_sends_notification(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         assert settings is not None
-        settings.ntfy_topic = "alerts"
         await s.commit()
 
     run_id = str(uuid.uuid4())
@@ -284,8 +281,8 @@ async def test_step4_init_failure_sends_notification(engine):
 
     notify_called = {"v": False}
 
-    async def fake_notify(url, topic, title, message, **kwargs):
-        if "failed" in title.lower() and "alerts" == topic:
+    async def fake_notify(msg, factory, **kwargs):
+        if "failed" in msg.title.lower():
             notify_called["v"] = True
 
     with (
@@ -293,9 +290,7 @@ async def test_step4_init_failure_sends_notification(engine):
             "app.services.restic.restic_cat_config",
             return_value=(12, "", "Fatal: wrong password"),
         ),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -343,7 +338,7 @@ async def test_step4_rc11_stale_lock_unlocks_and_retries(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -518,7 +513,7 @@ async def test_auto_unlock_called_before_backup_when_enabled(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -569,7 +564,7 @@ async def test_auto_unlock_skipped_when_disabled(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -607,7 +602,7 @@ async def test_auto_unlock_failure_does_not_fail_the_run(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -654,7 +649,7 @@ async def test_backup_passes_parent_when_prior_snapshot_exists(engine):
         ),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -693,7 +688,7 @@ async def test_backup_omits_parent_on_first_run(engine):
         patch("app.services.restic.restic_latest_snapshot_id", return_value=None),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -750,7 +745,7 @@ async def test_backup_rc11_triggers_unlock_and_retry(engine):
         patch("app.services.restic.restic_unlock", side_effect=fake_unlock),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -800,7 +795,7 @@ async def test_backup_rc11_retry_capped_at_one(engine):
             return_value=(0, "removed locks", ""),
         ),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -836,7 +831,7 @@ async def test_step5_backup_failure_marks_run_failed(engine):
             "app.services.restic.restic_backup",
             return_value=(1, "", "fatal: source not found", None),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -887,7 +882,7 @@ async def test_step5_backup_failure_surfaces_json_errors_from_stdout(engine):
             "app.services.restic.restic_backup",
             return_value=(1, json_errors_stdout, fatal_stderr, None),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -929,7 +924,7 @@ async def test_step5_backup_failure_without_json_errors_still_surfaces_stderr(en
             "app.services.restic.restic_backup",
             return_value=(1, "", stderr_msg, None),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -962,7 +957,7 @@ async def test_step5_backup_timeout_marks_failed(engine):
     with (
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
         patch("app.services.restic.restic_backup", side_effect=slow_backup),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1025,7 +1020,7 @@ async def test_step5_backup_rc3_marks_warning_and_skips_retention(engine):
             return_value=(3, rc3_stdout, "", rc3_summary),
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1090,7 +1085,7 @@ async def test_step5_backup_rc3_without_retention_skips_forget_and_prune(engine)
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
         patch("app.services.restic.restic_prune", side_effect=fake_prune),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1170,7 +1165,7 @@ async def _run_rc3(engine, *, stdout: str, stderr: str, run_id: str) -> None:
             return_value=(3, stdout, stderr, BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1343,7 +1338,6 @@ async def test_step5_rc3_notification_names_the_count(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         if settings:
-            settings.ntfy_topic = "alerts"
             settings.notify_on_warning = True
         s.add(
             BackupRun(
@@ -1363,13 +1357,13 @@ async def test_step5_rc3_notification_names_the_count(engine):
             return_value=(3, json.dumps(BACKUP_SUMMARY), RC3_STDERR, BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
     run = await _get_run(engine, run_id)
     assert run.status == RunStatus.warning
-    body = mock_notify.call_args[0][3]
+    body = mock_notify.call_args[0][0].body
     assert "1 item" in body
     assert "could not be read" in body
 
@@ -1429,7 +1423,7 @@ async def test_run_history_trimmed_to_keep_last_runs(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1493,7 +1487,7 @@ async def test_run_history_keeps_newest_runs(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1541,8 +1535,7 @@ async def _run_rc0(engine, *, stderr: str, run_id: str, forget_called: dict) -> 
     async with factory() as s:
         # `_setup_job` leaves the topic empty, and every push is gated on one —
         # without this the notification assertions would pass vacuously.
-        settings = await s.get(AppSettings, 1)
-        settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         s.add(
             BackupRun(
                 id=run_id,
@@ -1571,9 +1564,7 @@ async def _run_rc0(engine, *, stderr: str, run_id: str, forget_called: dict) -> 
             return_value=(0, json.dumps(BACKUP_SUMMARY), stderr, BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1702,7 +1693,7 @@ async def test_step5_a_failed_run_names_the_items_from_stderr(engine):
             "app.services.restic.restic_backup",
             return_value=(1, json.dumps({"message_type": "status"}), stderr, None),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1743,7 +1734,7 @@ async def test_step7_stats_populated_from_summary(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1798,7 +1789,7 @@ async def test_step7_backup_output_drops_status_lines(engine):
             return_value=(0, stdout, "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1855,7 +1846,7 @@ async def test_step8_forget_and_prune_skipped_when_no_retention(engine):
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
         patch("app.services.restic.restic_prune", side_effect=fake_prune),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1904,7 +1895,7 @@ async def test_step8_forget_called_when_retention_set(engine):
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
         patch("app.services.restic.restic_prune", side_effect=fake_prune),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1947,7 +1938,7 @@ async def test_step8_forget_failure_marks_run_warning(engine):
             "app.services.restic.restic_forget",
             return_value=(1, "", "disk full"),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -1973,7 +1964,6 @@ async def test_step8_forget_failure_notification_names_retention(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         if settings:
-            settings.ntfy_topic = "alerts"
             settings.notify_on_warning = True
         s.add(
             BackupRun(
@@ -1996,13 +1986,13 @@ async def test_step8_forget_failure_notification_names_retention(engine):
             "app.services.restic.restic_forget",
             return_value=(1, "", "repository is already locked"),
         ),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
     # call_args is the last call — the completion push (the first one is the
     # notify_on_start "Starting backup" message).
-    title, body = mock_notify.call_args[0][2], mock_notify.call_args[0][3]
+    title, body = mock_notify.call_args[0][0].title, mock_notify.call_args[0][0].body
     assert "warning" in title.lower()
     assert "retention" in body.lower()
     assert "could not be read" not in body.lower(), (
@@ -2029,9 +2019,7 @@ async def test_step8_partial_backup_push_names_the_withheld_retention(engine):
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         s.add(
             BackupRun(
                 id=run_id,
@@ -2056,7 +2044,7 @@ async def test_step8_partial_backup_push_names_the_withheld_retention(engine):
             return_value=(3, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2064,7 +2052,7 @@ async def test_step8_partial_backup_push_names_the_withheld_retention(engine):
     assert run.status == RunStatus.warning
     assert run.prune_status == PruneStatus.skipped
     assert forget_called["v"] is False
-    body = mock_notify.call_args[0][3].lower()
+    body = mock_notify.call_args[0][0].body.lower()
     assert "could not be read" in body
     assert "retention" in body
     assert "failed" not in body, (
@@ -2085,9 +2073,7 @@ async def test_step8_partial_backup_without_retention_reports_only_the_read_fail
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         s.add(
             BackupRun(
                 id=run_id,
@@ -2106,13 +2092,13 @@ async def test_step8_partial_backup_without_retention_reports_only_the_read_fail
             return_value=(3, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
     run = await _get_run(engine, run_id)
     assert run.status == RunStatus.warning
-    body = mock_notify.call_args[0][3].lower()
+    body = mock_notify.call_args[0][0].body.lower()
     assert "could not be read" in body
     assert "retention" not in body
 
@@ -2144,7 +2130,7 @@ async def test_step8_clean_run_is_still_success(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2189,7 +2175,7 @@ async def test_step8_clean_backup_still_applies_retention(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2236,7 +2222,7 @@ async def test_step9_snapshot_listing_cache_invalidated_after_successful_backup(
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2276,7 +2262,7 @@ async def test_step10_success_status_and_duration(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2311,7 +2297,7 @@ async def test_step10_check_status_skipped_when_check_disabled(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2429,7 +2415,7 @@ async def testactive_jobs_cleared_after_completion(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2468,7 +2454,6 @@ async def test_step3_notification_sent_on_start(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         if settings:
-            settings.ntfy_topic = "my-topic"
             settings.notify_on_start = True
             await s.flush()
         await s.commit()
@@ -2499,16 +2484,14 @@ async def test_step3_notification_sent_on_start(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
     assert len(notify_calls) >= 1
 
 
-async def test_notification_skipped_when_topic_empty(engine):
+async def test_notification_makes_no_http_calls_without_push_subscriptions(engine):
     await _setup_job(engine)
 
     run_id = str(uuid.uuid4())
@@ -2526,11 +2509,6 @@ async def test_notification_skipped_when_topic_empty(engine):
         s.add(run)
         await s.commit()
 
-    notify_calls = []
-
-    async def fake_notify(*args, **kwargs):
-        notify_calls.append(True)
-
     with (
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
         patch(
@@ -2538,13 +2516,11 @@ async def test_notification_skipped_when_topic_empty(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("httpx.AsyncClient") as mock_http,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
-    assert len(notify_calls) == 0
+    mock_http.assert_not_called()
 
 
 # ── trigger_run: unified entry point for manual + scheduled triggers ─────────
@@ -2816,7 +2792,7 @@ async def test_step6_source_path_uses_source_label(engine):
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2853,7 +2829,7 @@ async def test_step6_repo_path_uses_destination_label(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2871,7 +2847,6 @@ async def test_step11_failure_notification_sent(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         if settings:
-            settings.ntfy_topic = "alerts"
             settings.notify_on_failure = True
             await s.flush()
         await s.commit()
@@ -2904,9 +2879,7 @@ async def test_step11_failure_notification_sent(engine):
             "app.services.restic.restic_backup",
             return_value=(1, "", "fatal: disk full", None),
         ),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2921,7 +2894,6 @@ async def test_notify_on_success_false_skips_success_notification(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         assert settings is not None
-        settings.ntfy_topic = "alerts"
         settings.notify_on_success = False
         settings.notify_on_start = False
         await s.commit()
@@ -2952,9 +2924,7 @@ async def test_notify_on_success_false_skips_success_notification(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -2971,7 +2941,6 @@ async def test_step11_warning_notification_sent(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         assert settings is not None
-        settings.ntfy_topic = "alerts"
         settings.notify_on_warning = True
         settings.notify_on_start = False
         settings.notify_on_success = False
@@ -3003,14 +2972,12 @@ async def test_step11_warning_notification_sent(engine):
             return_value=(3, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
     assert len(notify_calls) == 1
-    title = notify_calls[0]["args"][2]
+    title = notify_calls[0]["args"][0].title
     assert "warning" in title.lower()
 
 
@@ -3022,7 +2989,6 @@ async def test_notify_on_warning_false_skips_warning_notification(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         assert settings is not None
-        settings.ntfy_topic = "alerts"
         settings.notify_on_warning = False
         settings.notify_on_start = False
         settings.notify_on_success = False
@@ -3054,9 +3020,7 @@ async def test_notify_on_warning_false_skips_warning_notification(engine):
             return_value=(3, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3071,7 +3035,6 @@ async def test_notify_on_failure_false_skips_failure_notification(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         assert settings is not None
-        settings.ntfy_topic = "alerts"
         settings.notify_on_failure = False
         settings.notify_on_start = False
         await s.commit()
@@ -3101,9 +3064,7 @@ async def test_notify_on_failure_false_skips_failure_notification(engine):
             "app.services.restic.restic_backup",
             return_value=(1, "", "fatal: error", None),
         ),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3469,7 +3430,7 @@ async def test_run_backup_unhandled_exception_finalizes_run_to_failed(engine):
             "app.services.restic.restic_cat_config",
             side_effect=RuntimeError("simulated subprocess failure"),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3504,7 +3465,6 @@ async def test_run_backup_start_notification_failure_does_not_crash_runner(engin
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         if settings:
-            settings.ntfy_topic = "my-topic"
             settings.notify_on_start = True
             settings.notify_on_success = False
             await s.commit()
@@ -3529,7 +3489,7 @@ async def test_run_backup_start_notification_failure_does_not_crash_runner(engin
         ),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
         patch(
-            "app.services.run_notifications.send_notification",
+            "app.services.run_notifications.send_all",
             side_effect=RuntimeError("ntfy server down"),
         ),
     ):
@@ -3580,7 +3540,7 @@ async def test_run_backup_handles_cat_config_timeout(engine):
             return_value=(-1, "", "cat config timed out"),
         ),
         patch("app.services.restic.restic_init", side_effect=fake_init),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3658,9 +3618,7 @@ async def test_run_backup_mount_check_fails(engine):
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         run = BackupRun(
             id=run_id,
             job_id=str(JOB_ID),
@@ -3688,7 +3646,7 @@ async def test_run_backup_mount_check_fails(engine):
         patch("app.services.backup_runner.check_mount_file_exists", return_value=False),
         patch("app.services.restic.restic_cat_config", side_effect=fake_cat_config),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3705,8 +3663,8 @@ async def test_run_backup_mount_check_fails(engine):
 
     # Verify notification was sent
     assert mock_notify.call_count == 1
-    assert "Backup failed" in mock_notify.call_args[0][2]
-    assert "Mount check failed" in mock_notify.call_args[0][3]
+    assert "Backup failed" in mock_notify.call_args[0][0].title
+    assert "Mount check failed" in mock_notify.call_args[0][0].body
 
 
 async def test_run_backup_destination_mount_check_fails(engine):
@@ -3722,9 +3680,7 @@ async def test_run_backup_destination_mount_check_fails(engine):
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         run = BackupRun(
             id=run_id,
             job_id=str(JOB_ID),
@@ -3755,7 +3711,7 @@ async def test_run_backup_destination_mount_check_fails(engine):
         ),
         patch("app.services.restic.restic_cat_config", side_effect=fake_cat_config),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3772,8 +3728,8 @@ async def test_run_backup_destination_mount_check_fails(engine):
 
     # Verify notification was sent
     assert mock_notify.call_count == 1
-    assert "Backup failed" in mock_notify.call_args[0][2]
-    assert "Destination mount check failed" in mock_notify.call_args[0][3]
+    assert "Backup failed" in mock_notify.call_args[0][0].title
+    assert "Destination mount check failed" in mock_notify.call_args[0][0].body
 
 
 async def test_run_backup_hung_mount_check_fails_run_promptly(engine):
@@ -3820,7 +3776,7 @@ async def test_run_backup_hung_mount_check_fails_run_promptly(engine):
         ),
         patch("app.core.fs.FS_PROBE_TIMEOUT_SECONDS", 0.2),
         patch("app.services.restic.restic_cat_config", side_effect=fake_cat_config),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
     elapsed = _time.monotonic() - start
@@ -3871,9 +3827,7 @@ async def test_run_backup_probes_sentinel_at_the_mount_root_and_aborts(engine):
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         s.add(
             BackupRun(
                 id=run_id,
@@ -3909,7 +3863,7 @@ async def test_run_backup_probes_sentinel_at_the_mount_root_and_aborts(engine):
         ),
         patch("app.services.restic.restic_cat_config", side_effect=fake_cat_config),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -3924,7 +3878,7 @@ async def test_run_backup_probes_sentinel_at_the_mount_root_and_aborts(engine):
     assert "/sources/documents" in run.error_output
     assert restic_called is False
     assert mock_notify.call_count == 1
-    assert "Mount check failed" in mock_notify.call_args[0][3]
+    assert "Mount check failed" in mock_notify.call_args[0][0].body
 
 
 async def test_run_backup_backs_up_the_path_it_verified(engine):
@@ -3964,7 +3918,7 @@ async def test_run_backup_backs_up_the_path_it_verified(engine):
         ),
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4013,7 +3967,7 @@ async def test_run_backup_persists_progress_snapshots_while_running(engine):
     with (
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4063,7 +4017,7 @@ async def test_run_backup_fails_on_parent_lookup_failure(engine):
             side_effect=ResticError("snapshots command timed out after 60 seconds"),
         ),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4213,7 +4167,7 @@ async def _run_repo_missing_pipeline(engine, run_id):
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_unlock", return_value=(0, "", "")),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4314,15 +4268,14 @@ async def test_step4_repo_missing_with_history_sends_failure_notification(engine
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
         assert settings is not None
-        settings.ntfy_topic = "alerts"
         await s.commit()
 
     run_id = await _make_running_row(engine)
 
     notify_called = {"v": False}
 
-    async def fake_notify(url, topic, title, message, **kwargs):
-        if "failed" in title.lower() and topic == "alerts":
+    async def fake_notify(msg, factory, **kwargs):
+        if "failed" in msg.title.lower():
             notify_called["v"] = True
 
     with (
@@ -4331,9 +4284,7 @@ async def test_step4_repo_missing_with_history_sends_failure_notification(engine
             return_value=(10, "", "Fatal: unable to open config file"),
         ),
         patch("app.services.restic.restic_init", return_value=(0, "", "")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4358,9 +4309,7 @@ async def test_run_prune_destination_sentinel_missing_fails_and_notifies(engine)
     run_id = str(uuid.uuid4())
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         s.add(
             BackupRun(
                 id=run_id,
@@ -4385,7 +4334,7 @@ async def test_run_prune_destination_sentinel_missing_fails_and_notifies(engine)
             return_value=False,
         ),
         patch("app.services.restic.restic_prune", side_effect=fake_prune),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_prune(JOB_ID, uuid.UUID(run_id))
 
@@ -4397,8 +4346,8 @@ async def test_run_prune_destination_sentinel_missing_fails_and_notifies(engine)
     assert prune_called["v"] is False
 
     assert mock_notify.call_count == 1
-    assert "failed" in mock_notify.call_args[0][2].lower()
-    assert ".billa_gates_check" in mock_notify.call_args[0][3]
+    assert "failed" in mock_notify.call_args[0][0].title.lower()
+    assert ".billa_gates_check" in mock_notify.call_args[0][0].body
 
 
 async def test_run_prune_ignores_missing_source_sentinel(engine):
@@ -4447,9 +4396,7 @@ async def test_run_check_destination_sentinel_missing_fails_and_notifies(engine)
     run_id = str(uuid.uuid4())
 
     async with factory() as s:
-        settings = await s.get(AppSettings, 1)
-        if settings:
-            settings.ntfy_topic = "alerts"
+        await s.get(AppSettings, 1)
         s.add(
             BackupRun(
                 id=run_id,
@@ -4474,7 +4421,7 @@ async def test_run_check_destination_sentinel_missing_fails_and_notifies(engine)
             return_value=False,
         ),
         patch("app.services.restic.restic_check", side_effect=fake_check),
-        patch("app.services.run_notifications.send_notification") as mock_notify,
+        patch("app.services.run_notifications.send_all") as mock_notify,
     ):
         await run_check(JOB_ID, uuid.UUID(run_id), "structural", None, None)
 
@@ -4486,8 +4433,8 @@ async def test_run_check_destination_sentinel_missing_fails_and_notifies(engine)
     assert check_called["v"] is False
 
     assert mock_notify.call_count == 1
-    assert "failed" in mock_notify.call_args[0][2].lower()
-    assert ".billa_gates_check" in mock_notify.call_args[0][3]
+    assert "failed" in mock_notify.call_args[0][0].title.lower()
+    assert ".billa_gates_check" in mock_notify.call_args[0][0].body
 
 
 async def test_run_check_ignores_missing_source_sentinel(engine):
@@ -4567,7 +4514,7 @@ async def _run_with_backup_rc(engine, rc, *, stdout="", stderr="", summary=None)
         ),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
         patch("app.services.restic.restic_unlock", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4651,7 +4598,7 @@ async def test_forget_rc3_marks_retention_failed(engine):
             "app.services.restic.restic_forget",
             return_value=(3, "", "unable to remove snapshot abc123: stale lock"),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4705,7 +4652,7 @@ async def test_backup_is_invoked_with_exactly_one_source_path(engine):
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_forget", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4823,7 +4770,6 @@ async def _run_check_with(engine, rc, *, notify_on_verification=True):
         settings = await s.get(AppSettings, 1)
         # A push needs a topic: _setup_job leaves it empty, which disables all
         # notifications regardless of the per-event flags.
-        settings.ntfy_topic = "alerts"
         settings.notify_on_verification = notify_on_verification
         await s.commit()
 
@@ -4843,14 +4789,12 @@ async def _run_check_with(engine, rc, *, notify_on_verification=True):
 
     pushes: list = []
 
-    async def fake_notify(server_url, topic, title, body, **kwargs):
-        pushes.append((title, body))
+    async def fake_notify(msg, factory, **kwargs):
+        pushes.append((msg.title, msg.body))
 
     with (
         patch("app.services.restic.restic_check", return_value=(rc, "", "boom")),
-        patch(
-            "app.services.run_notifications.send_notification", side_effect=fake_notify
-        ),
+        patch("app.services.run_notifications.send_all", side_effect=fake_notify),
     ):
         await run_check(JOB_ID, uuid.UUID(run_id), "structural", None, None)
 
@@ -4950,7 +4894,7 @@ async def test_a_completed_backup_invalidates_the_destination_usage_cache(engine
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -4970,7 +4914,7 @@ async def test_a_canceled_backup_still_invalidates_the_destination_usage_cache(e
     process_registry.mark_canceled(uuid.UUID(run_id))
 
     try:
-        with patch("app.services.run_notifications.send_notification"):
+        with patch("app.services.run_notifications.send_all"):
             await run_backup(JOB_ID, uuid.UUID(run_id))
     finally:
         process_registry.clear_canceled(uuid.UUID(run_id))
@@ -4994,7 +4938,7 @@ async def test_a_run_that_fails_the_destination_sentinel_still_invalidates(engin
             "app.services.backup_runner.check_destination_mount_file_exists",
             return_value=False,
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5018,7 +4962,7 @@ async def test_a_crashing_backup_still_invalidates_the_destination_usage_cache(e
             "app.services.restic.restic_cat_config",
             side_effect=RuntimeError("boom"),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5038,7 +4982,7 @@ async def test_prune_invalidates_the_destination_usage_cache(engine):
 
     with (
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_prune(JOB_ID, uuid.UUID(run_id))
 
@@ -5054,7 +4998,7 @@ async def test_a_failed_prune_still_invalidates_the_destination_usage_cache(engi
 
     with (
         patch("app.services.restic.restic_prune", return_value=(1, "", "failed")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_prune(JOB_ID, uuid.UUID(run_id))
 
@@ -5070,7 +5014,7 @@ async def test_an_integrity_check_invalidates_the_destination_usage_cache(engine
 
     with (
         patch("app.services.restic.restic_check", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_check(JOB_ID, uuid.UUID(run_id), "structural", None, None)
 
@@ -5093,7 +5037,7 @@ async def test_invalidation_is_scoped_to_the_jobs_own_destination(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5221,7 +5165,7 @@ async def test_a_missing_job_row_sends_no_notification(engine, pipeline, args):
 
     with (
         patch("asyncio.create_subprocess_exec"),
-        patch("app.services.run_notifications.send_notification") as notify,
+        patch("app.services.run_notifications.send_all") as notify,
     ):
         await fn(uuid.uuid4(), uuid.uuid4(), *args)
 
@@ -5296,7 +5240,7 @@ async def test_step4_a_raising_unlock_does_not_abort_the_run(engine):
             return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
         ),
         patch("app.services.restic.restic_prune", return_value=(0, "", "")),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5341,7 +5285,7 @@ async def test_step4_a_raising_unlock_still_fails_the_run_if_the_lock_persists(e
             side_effect=RuntimeError("unlock blew up"),
         ),
         patch("app.services.restic.restic_backup") as backup,
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5502,7 +5446,7 @@ async def test_a_backup_that_never_produced_an_exit_code_is_not_given_one(engine
             "app.services.restic.restic_backup",
             return_value=(-1, "", "backup timed out after 24h 0m", None),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5538,7 +5482,7 @@ async def test_the_repository_check_does_not_invent_an_exit_code(engine):
             "app.services.restic.restic_cat_config",
             return_value=(-1, "", "cat config timed out after 10m"),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5581,7 +5525,7 @@ async def test_a_failed_retention_step_names_itself(engine):
             "app.services.restic.restic_forget",
             return_value=(1, "", "Fatal: unable to open config file"),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
@@ -5640,7 +5584,7 @@ async def test_a_retention_that_could_not_remove_snapshots_says_so(engine):
                 "failed to remove one or more snapshots",
             ),
         ),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 

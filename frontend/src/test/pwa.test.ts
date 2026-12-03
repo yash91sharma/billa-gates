@@ -71,6 +71,7 @@ describe('PWA: icon assets exist', () => {
       'icon-512.png',
       'icon-maskable-512.png',
       'apple-touch-icon.png',
+      'badge-96.png',
     ]) {
       const p = path.resolve(__dirname, '../../public', name)
       expect(fs.existsSync(p), `${name} should exist`).toBe(true)

@@ -1,12 +1,11 @@
 /*
  * Billa-Gates service worker.
  *
- * Deliberately conservative: this worker exists to make the app installable
- * (Add to Home Screen / standalone window), NOT to change any behaviour. It
- * is network-only for everything except immutable, content-hashed build
- * assets under /static/assets/. In particular it NEVER touches API requests
- * or navigations, so live job/run/snapshot data is always fetched from the
- * network exactly as it is without a service worker installed.
+ * Deliberately conservative:
+ *  - Network-only for everything except immutable, content-hashed build assets
+ *    under /static/assets/. Never caches API requests or navigations.
+ *  - Handles end-to-end encrypted Web Push notifications and safe in-app
+ *    navigation on click (blocking protocol-relative and backslash redirects).
  */
 
 const CACHE_NAME = 'billa-gates-assets-v1'
@@ -14,6 +13,56 @@ const CACHE_NAME = 'billa-gates-assets-v1'
 // Vite fingerprints these with a content hash, so a given URL is immutable and
 // safe to cache forever. Anything else falls through to the network untouched.
 const HASHED_ASSET_PREFIX = '/static/assets/'
+
+function safePushPath(raw) {
+  if (typeof raw !== 'string') return '/'
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\') || /\s/.test(raw)) {
+    return '/'
+  }
+  return raw
+}
+
+function parsePushPayload(rawText) {
+  let title = 'Billa-Gates'
+  let body = ''
+  let path = '/'
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText)
+      if (typeof parsed.title === 'string' && parsed.title.length > 0) title = parsed.title
+      if (typeof parsed.body === 'string') body = parsed.body
+      path = safePushPath(parsed.path)
+    } catch {
+      // Keep default fallback fields on malformed payloads.
+    }
+  }
+  return {
+    title,
+    options: {
+      body,
+      icon: '/static/icon-192.png',
+      badge: '/static/badge-96.png',
+      data: { path },
+    },
+  }
+}
+
+async function openNotificationTarget(clientsApi, scopeUrl, rawPath) {
+  const origin = new URL(scopeUrl).origin
+  const parsed = new URL(safePushPath(rawPath), scopeUrl)
+  const target = parsed.origin === origin ? parsed.href : new URL('/', scopeUrl).href
+  const list = await clientsApi.matchAll({ type: 'window', includeUncontrolled: true })
+  for (const client of list) {
+    if (new URL(client.url).origin === origin) {
+      if ('navigate' in client && typeof client.navigate === 'function') {
+        await client.navigate(target)
+      }
+      await client.focus()
+      return
+    }
+  }
+  await clientsApi.openWindow(target)
+}
 
 self.addEventListener('install', () => {
   // Activate this worker as soon as it finishes installing.
@@ -63,4 +112,16 @@ self.addEventListener('fetch', (event) => {
       return response
     })()
   )
+})
+
+self.addEventListener('push', (event) => {
+  const rawText = event.data ? event.data.text() : null
+  const { title, options } = parsePushPayload(rawText)
+  event.waitUntil(self.registration.showNotification(title, options))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const path = event.notification.data ? event.notification.data.path : '/'
+  event.waitUntil(openNotificationTarget(self.clients, self.registration.scope, path))
 })

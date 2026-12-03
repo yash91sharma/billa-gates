@@ -438,7 +438,7 @@ async def test_run_backup_uses_the_options_and_retention_the_preview_shows(engin
     job_id = uuid.uuid4()
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as s:
-        s.add(AppSettings(id=1, ntfy_server_url="https://ntfy.sh", ntfy_topic=""))
+        s.add(AppSettings(id=1))
         s.add(
             BackupJob(
                 id=str(job_id),
@@ -473,7 +473,7 @@ async def test_run_backup_uses_the_options_and_retention_the_preview_shows(engin
         patch("app.services.restic.restic_unlock", return_value=(0, "", "")),
         patch("app.services.restic.restic_backup", side_effect=fake_backup),
         patch("app.services.restic.restic_forget", side_effect=fake_forget),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await backup_runner.run_backup(job_id, uuid.UUID(run_id))
 
@@ -578,7 +578,7 @@ async def _seed_job(engine, **overrides: Any) -> BackupJob:
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as s:
-        s.add(AppSettings(id=1, ntfy_server_url="https://ntfy.sh", ntfy_topic=""))
+        s.add(AppSettings(id=1))
         job = BackupJob(
             id=str(uuid.uuid4()),
             name="Photos",
@@ -604,7 +604,7 @@ async def test_a_backup_run_spawns_exactly_the_commands_the_preview_lists(engine
     with (
         patch("app.services.restic.restic_latest_snapshot_id", REAL_LATEST_SNAPSHOT_ID),
         patch("asyncio.create_subprocess_exec", side_effect=_recording_spawn(recorded)),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await backup_runner.run_backup(job_uuid, uuid.UUID(run_id))
 
@@ -623,7 +623,7 @@ async def test_a_backup_run_without_retention_spawns_what_that_preview_lists(eng
     with (
         patch("app.services.restic.restic_latest_snapshot_id", REAL_LATEST_SNAPSHOT_ID),
         patch("asyncio.create_subprocess_exec", side_effect=_recording_spawn(recorded)),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await backup_runner.run_backup(job_uuid, uuid.UUID(run_id))
 
@@ -644,7 +644,7 @@ async def test_the_on_demand_actions_spawn_exactly_the_commands_the_preview_list
 
     with (
         patch("asyncio.create_subprocess_exec", side_effect=_recording_spawn(recorded)),
-        patch("app.services.run_notifications.send_notification"),
+        patch("app.services.run_notifications.send_all"),
     ):
         await backup_runner.run_prune(
             job_uuid, uuid.UUID(await _seed_run(engine, job_uuid))
@@ -809,7 +809,7 @@ async def test_get_commands_follows_the_auto_unlock_setting(client):
 
     resp = await client.put(
         "/api/settings",
-        json={"ntfy_server_url": "https://ntfy.sh", "auto_unlock": False},
+        json={"auto_unlock": False},
     )
     assert resp.status_code == 200, resp.text
 

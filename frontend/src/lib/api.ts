@@ -13,6 +13,8 @@ import type {
   PasskeyLoginOptions,
   PasskeyRegisterOptions,
   PasskeyState,
+  PushState,
+  PushSubscriptionItem,
   RegistrationCredentialIn,
   RenameDestinationResult,
   ResticUpdateCheck,
@@ -132,10 +134,23 @@ export const renameDestination = (old_label: string, new_label: string) =>
 export const getSettings = () => request<AppSettings>('/settings')
 export const updateSettings = (data: unknown) =>
   request<AppSettings>('/settings', { method: 'PUT', body: JSON.stringify(data) })
-export const testNtfy = () =>
-  request<{ ok: boolean; error?: string }>('/settings/test-ntfy', { method: 'POST' })
 export const checkResticUpdate = () => request<ResticUpdateCheck>('/settings/restic-update-check')
 export const getHealth = () => request<HealthStatus>('/health')
+
+// ── Web Push ──────────────────────────────────────────────────────────────────
+export const getPushState = () => request<PushState>('/push')
+export const addPushSubscription = (payload: {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+  label: string
+}) =>
+  request<PushSubscriptionItem>('/push/subscriptions', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+export const deletePushSubscription = (id: number): Promise<void> =>
+  requestVoid(`/push/subscriptions/${id}`, { method: 'DELETE' })
+export const sendTestPush = (): Promise<void> => requestVoid('/push/test', { method: 'POST' })
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 export const getAuthState = () => request<AuthState>('/auth/state')

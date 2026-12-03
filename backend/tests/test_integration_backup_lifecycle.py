@@ -129,7 +129,7 @@ async def test_full_backup_lifecycle_success(client: AsyncClient) -> None:
             new=AsyncMock(return_value=(0, "ok", "")),
         ),
         patch(
-            "app.services.run_notifications.send_notification",
+            "app.services.run_notifications.send_all",
             new=AsyncMock(return_value=None),
         ),
     ):
@@ -238,7 +238,7 @@ async def test_full_backup_lifecycle_failure(client: AsyncClient) -> None:
             new=AsyncMock(return_value=[]),
         ),
         patch(
-            "app.services.run_notifications.send_notification",
+            "app.services.run_notifications.send_all",
             new=AsyncMock(return_value=None),
         ),
     ):
@@ -285,7 +285,7 @@ async def test_full_backup_lifecycle_with_verification(client: AsyncClient) -> N
             new=AsyncMock(return_value=(0, "no errors found", "")),
         ),
         patch(
-            "app.services.run_notifications.send_notification",
+            "app.services.run_notifications.send_all",
             new=AsyncMock(return_value=None),
         ),
     ):

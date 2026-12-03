@@ -378,7 +378,9 @@ async def run_backup(job_id: uuid.UUID, run_id: uuid.UUID) -> None:
             return
 
         settings: RunSettings = await RunSettings.load(factory)
-        notifier: RunNotifier = settings.notifier(job.name)
+        notifier: RunNotifier = settings.notifier(
+            job.name, factory=factory, run_path=f"/runs/{run_id}"
+        )
 
         async def _abort(message: str, *, fallback: str = "Unknown error") -> None:
             """Fail the run before any snapshot could have been written.
@@ -1053,7 +1055,9 @@ async def run_prune(job_id: uuid.UUID, run_id: uuid.UUID) -> None:
 
     try:
         settings: RunSettings = await RunSettings.load(factory)
-        notifier: RunNotifier = settings.notifier(job.name)
+        notifier: RunNotifier = settings.notifier(
+            job.name, factory=factory, run_path=f"/runs/{run_id}"
+        )
 
         # Per-job timeout_hours applies the same to prune as it does to
         # backup — operators tune one knob, not two. The pipeline still has
@@ -1163,7 +1167,9 @@ async def run_check(
 
     try:
         settings: RunSettings = await RunSettings.load(factory)
-        notifier: RunNotifier = settings.notifier(job.name)
+        notifier: RunNotifier = settings.notifier(
+            job.name, factory=factory, run_path=f"/runs/{run_id}"
+        )
 
         hours: int = (
             timeout_hours

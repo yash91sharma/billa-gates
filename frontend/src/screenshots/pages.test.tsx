@@ -274,9 +274,6 @@ const jobCommands: JobCommand[] = [
 
 const settings: AppSettings = {
   id: 1,
-  ntfy_server_url: 'https://ntfy.sh',
-  ntfy_topic: 'home-backups',
-  ntfy_token: null,
   notify_on_start: false,
   notify_on_success: true,
   notify_on_failure: true,
@@ -764,13 +761,9 @@ test('RunDetail - canceled run', async () => {
 test('Settings - populated', async () => {
   const result = renderPage('/settings', <Settings />)
   cleanup = result.unmount
-  // Settings delays the ntfy form by ~100ms after settings load (see
-  // Settings.tsx for the rationale). Wait for one of its labels — the
-  // "Ntfy Server URL" text — to appear before screenshotting so the PNG
-  // captures the full page.
   await waitFor(
     () => {
-      if (!result.container.textContent?.includes('Ntfy Server URL')) {
+      if (!result.container.textContent?.includes('Send test notification')) {
         throw new Error('settings not ready')
       }
     },

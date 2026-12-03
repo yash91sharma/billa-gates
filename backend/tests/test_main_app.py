@@ -146,14 +146,14 @@ async def test_validation_errors_are_flattened_to_a_single_string(client):
     `lib/api.ts` throws `new Error(err.detail)` and pages render it inline, so
     a list would reach the operator as "[object Object]".
     """
-    resp = await client.put("/api/settings", json={"ntfy_server_url": "not-a-url"})
+    resp = await client.put("/api/settings", json={"default_job_timeout_hours": 0})
 
     assert resp.status_code == 422
     detail = resp.json()["detail"]
     assert isinstance(detail, str)
     # The field name must survive the flattening — it is what tells the
     # operator which input to fix.
-    assert "ntfy_server_url" in detail
+    assert "default_job_timeout_hours" in detail
 
 
 async def test_validation_error_detail_names_every_bad_field(client):
@@ -172,7 +172,7 @@ async def test_validation_error_detail_names_every_bad_field(client):
 
 async def test_the_body_prefix_is_stripped_from_the_field_path(client):
     """`('body', 'field')` renders as `field:`, not `body.field:`."""
-    resp = await client.put("/api/settings", json={"ntfy_server_url": "not-a-url"})
+    resp = await client.put("/api/settings", json={"default_job_timeout_hours": 0})
 
     assert not resp.json()["detail"].startswith("body")
 

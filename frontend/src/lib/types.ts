@@ -184,9 +184,6 @@ export interface UnlockResult {
 
 export interface AppSettings {
   id: number
-  ntfy_server_url: string
-  ntfy_topic: string
-  ntfy_token: string | null
   notify_on_start: boolean
   notify_on_success: boolean
   notify_on_failure: boolean
@@ -197,6 +194,18 @@ export interface AppSettings {
   keep_last_runs: number
   auto_unlock: boolean
   metadata_timeout_seconds: number
+}
+
+export interface PushSubscriptionItem {
+  id: number
+  endpoint_hash: string
+  label: string
+  created_at: string
+}
+
+export interface PushState {
+  vapid_public_key: string
+  subscriptions: PushSubscriptionItem[]
 }
 
 export interface HealthStatus {

@@ -20,8 +20,6 @@ async def _insert_settings(engine, **overrides):
             # Build base defaults then apply overrides to avoid duplicate kwargs.
             base = {
                 "id": 1,
-                "ntfy_server_url": "https://ntfy.sh",
-                "ntfy_topic": "",
                 "default_job_timeout_hours": 24,
             }
             base.update(overrides)
@@ -74,7 +72,6 @@ async def test_startup_seeds_app_settings_on_first_boot(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
     assert settings is not None
-    assert settings.ntfy_server_url == "https://ntfy.sh"
     assert settings.default_job_timeout_hours == 24
 
 
@@ -82,7 +79,7 @@ async def test_startup_seed_is_noop_if_settings_exist(engine):
     from app.core.scheduler import start_scheduler
     from app.db.models import AppSettings
 
-    await _insert_settings(engine, ntfy_topic="existing-topic")
+    await _insert_settings(engine, default_job_timeout_hours=48)
 
     with (
         patch("app.core.scheduler.engine", engine),
@@ -96,7 +93,7 @@ async def test_startup_seed_is_noop_if_settings_exist(engine):
     async with factory() as s:
         settings = await s.get(AppSettings, 1)
     assert settings is not None
-    assert settings.ntfy_topic == "existing-topic"
+    assert settings.default_job_timeout_hours == 48
 
 
 # ── Startup: restic version detection ────────────────────────────────────────

@@ -116,9 +116,6 @@ async def test_migration_creates_all_tables():
         settings_cols = {col["name"] for col in inspector.get_columns("app_settings")}
         expected_settings = {
             "id",
-            "ntfy_server_url",
-            "ntfy_topic",
-            "ntfy_token",
             "notify_on_start",
             "notify_on_success",
             "notify_on_failure",
@@ -130,6 +127,9 @@ async def test_migration_creates_all_tables():
             "auto_unlock",
         }
         assert expected_settings.issubset(settings_cols)
+        assert "ntfy_server_url" not in settings_cols
+        assert "ntfy_topic" not in settings_cols
+        assert "ntfy_token" not in settings_cols
 
         # Verify foreign keys
         assert any(
@@ -560,4 +560,36 @@ async def test_migration_005_creates_and_drops_passkey_table():
         command.downgrade(cfg, "004")
         eng2 = sa.create_engine(db_url, echo=False)
         assert "passkey" not in set(inspect(eng2).get_table_names())
+        eng2.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migration_006_replaces_ntfy_with_web_push():
+    """006 drops ntfy_* columns and adds vapid_config and push_subscription."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test.db"
+        db_url = f"sqlite:///{db_path}"
+
+        cfg = Config(Path(__file__).parent.parent / "alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.upgrade(cfg, "006")
+
+        eng = sa.create_engine(db_url, echo=False)
+        insp = inspect(eng)
+        tables = set(insp.get_table_names())
+        assert {"vapid_config", "push_subscription"}.issubset(tables)
+        settings_cols = {c["name"] for c in insp.get_columns("app_settings")}
+        assert "ntfy_server_url" not in settings_cols
+        assert "ntfy_topic" not in settings_cols
+        assert "ntfy_token" not in settings_cols
+        assert "notify_on_failure" in settings_cols
+        eng.dispose()
+
+        command.downgrade(cfg, "005")
+        eng2 = sa.create_engine(db_url, echo=False)
+        insp2 = inspect(eng2)
+        tables2 = set(insp2.get_table_names())
+        assert "vapid_config" not in tables2
+        assert "push_subscription" not in tables2
+        assert "ntfy_topic" in {c["name"] for c in insp2.get_columns("app_settings")}
         eng2.dispose()

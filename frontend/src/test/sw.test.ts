@@ -74,7 +74,15 @@ function loadServiceWorker() {
   const scope = {
     addEventListener: (type: string, handler: Handler) => handlers.set(type, handler),
     skipWaiting: vi.fn(),
-    clients: { claim: vi.fn(async () => undefined) },
+    clients: {
+      claim: vi.fn(async () => undefined),
+      matchAll: vi.fn(async () => []),
+      openWindow: vi.fn(async () => undefined),
+    },
+    registration: {
+      scope: `${ORIGIN}/`,
+      showNotification: vi.fn(async () => undefined),
+    },
     location: { origin: ORIGIN },
   }
 
@@ -121,9 +129,16 @@ beforeEach(() => {
 // ── Registration ─────────────────────────────────────────────────────────────
 
 describe('lifecycle', () => {
-  it('registers install, activate and fetch handlers', () => {
-    // A fetch handler is required for installability.
-    expect([...sw.handlers.keys()].sort()).toEqual(['activate', 'fetch', 'install'])
+  it('registers lifecycle, fetch, push, and notificationclick handlers', () => {
+    // A fetch handler is required for installability; push + notificationclick
+    // power Web Push backup alerts.
+    expect([...sw.handlers.keys()].sort()).toEqual([
+      'activate',
+      'fetch',
+      'install',
+      'notificationclick',
+      'push',
+    ])
   })
 
   it('activates immediately on install', () => {
@@ -296,5 +311,76 @@ describe('immutable hashed build assets', () => {
 
     // A second cache name would survive the activate purge and never be dropped.
     expect([...sw.cacheStorage.caches.keys()]).toEqual([CACHE_NAME])
+  })
+})
+
+describe('web push and notification click handling', () => {
+  it('shows notification with parsed title, body, icon, badge, and safe path', async () => {
+    const pushHandler = sw.handlers.get('push')
+    expect(pushHandler).toBeDefined()
+
+    let waitPromise: Promise<unknown> | null = null
+    pushHandler!({
+      data: {
+        text: () =>
+          JSON.stringify({
+            title: 'Backup failed: Photos',
+            body: 'Exit code 1',
+            path: '/runs/r-123',
+          }),
+      },
+      waitUntil: (p: Promise<unknown>) => {
+        waitPromise = p
+      },
+    })
+    await waitPromise
+
+    expect(sw.scope.registration.showNotification).toHaveBeenCalledWith('Backup failed: Photos', {
+      body: 'Exit code 1',
+      icon: '/static/icon-192.png',
+      badge: '/static/badge-96.png',
+      data: { path: '/runs/r-123' },
+    })
+  })
+
+  it('sanitizes backslash and protocol-relative open redirect paths to /', async () => {
+    const clickHandler = sw.handlers.get('notificationclick')
+    expect(clickHandler).toBeDefined()
+
+    for (const malicious of ['//evil.example', '/\\evil.example', 'https://evil.example', '/a b']) {
+      sw.scope.clients.openWindow.mockClear()
+      let waitPromise: Promise<unknown> | null = null
+      clickHandler!({
+        notification: { close: vi.fn(), data: { path: malicious } },
+        waitUntil: (p: Promise<unknown>) => {
+          waitPromise = p
+        },
+      })
+      await waitPromise
+      expect(sw.scope.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/`)
+    }
+  })
+
+  it('focuses and navigates an existing same-origin window on notification click', async () => {
+    const existingWindow = {
+      url: `${ORIGIN}/jobs`,
+      navigate: vi.fn(async () => undefined),
+      focus: vi.fn(async () => undefined),
+    }
+    sw.scope.clients.matchAll.mockResolvedValueOnce([existingWindow] as never)
+
+    const clickHandler = sw.handlers.get('notificationclick')
+    let waitPromise: Promise<unknown> | null = null
+    clickHandler!({
+      notification: { close: vi.fn(), data: { path: '/runs/run-9' } },
+      waitUntil: (p: Promise<unknown>) => {
+        waitPromise = p
+      },
+    })
+    await waitPromise
+
+    expect(existingWindow.navigate).toHaveBeenCalledWith(`${ORIGIN}/runs/run-9`)
+    expect(existingWindow.focus).toHaveBeenCalledTimes(1)
+    expect(sw.scope.clients.openWindow).not.toHaveBeenCalled()
   })
 })

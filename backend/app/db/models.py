@@ -250,11 +250,6 @@ class AppSettings(Base):
     __tablename__ = "app_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    ntfy_server_url: Mapped[str] = mapped_column(
-        String(512), nullable=False, default="https://ntfy.sh"
-    )
-    ntfy_topic: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    ntfy_token: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     notify_on_start: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notify_on_success: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
@@ -334,3 +329,29 @@ class Passkey(Base):
         DateTime, nullable=False, default=_utcnow
     )
     last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class VapidConfig(Base):
+    """Singleton P-256 VAPID keypair for Web Push (RFC 8292)."""
+
+    __tablename__ = "vapid_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    public_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    private_key: Mapped[str] = mapped_column(String(512), nullable=False)
+
+
+class PushSubscription(Base):
+    """Subscribed browser/PWA Web Push device (fields sealed with BG_SECRET_KEY)."""
+
+    __tablename__ = "push_subscription"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    endpoint_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    endpoint: Mapped[str] = mapped_column(String(4096), nullable=False)
+    p256dh: Mapped[str] = mapped_column(String(1024), nullable=False)
+    auth: Mapped[str] = mapped_column(String(512), nullable=False)
+    label: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow
+    )

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger, log_call
-from app.db.models import ADMIN_ID, Admin, BackupJob
+from app.db.models import ADMIN_ID, Admin, BackupJob, PushSubscription, VapidConfig
 
 logger = get_logger(__name__)
 
@@ -87,6 +87,24 @@ async def reseal_secrets(
                 sealed = _reseal_value(admin.totp_secret, key)
                 if sealed is not None:
                     admin.totp_secret = sealed
+                    updated += 1
+
+            vapid = await session.get(VapidConfig, 1)
+            if vapid is not None:
+                sealed = _reseal_value(vapid.private_key, key)
+                if sealed is not None:
+                    vapid.private_key = sealed
+                    updated += 1
+
+            subs = (await session.execute(select(PushSubscription))).scalars().all()
+            for sub in subs:
+                changed = False
+                for field in ("endpoint", "p256dh", "auth"):
+                    sealed = _reseal_value(getattr(sub, field), key)
+                    if sealed is not None:
+                        setattr(sub, field, sealed)
+                        changed = True
+                if changed:
                     updated += 1
 
             if updated:

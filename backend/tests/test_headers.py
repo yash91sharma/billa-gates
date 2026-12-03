@@ -39,7 +39,7 @@ async def test_openapi_and_docs_are_disabled(client):
 @pytest.mark.parametrize("site", ["cross-site", "same-site"])
 async def test_csrf_blocks_disallowed_sec_fetch_site_on_mutations(client, site):
     resp = await client.post(
-        "/api/settings/test-ntfy",
+        "/api/push/test",
         headers={"Sec-Fetch-Site": site},
     )
     assert resp.status_code == 403
@@ -53,7 +53,7 @@ async def test_csrf_blocks_disallowed_sec_fetch_site_on_mutations(client, site):
 async def test_csrf_allows_same_origin_and_none_sec_fetch_site(client):
     for site in ("same-origin", "none"):
         resp = await client.post(
-            "/api/settings/test-ntfy",
+            "/api/push/test",
             headers={"Sec-Fetch-Site": site},
         )
         # Reaches route handler (422 unconfigured topic, not 403)
@@ -63,7 +63,7 @@ async def test_csrf_allows_same_origin_and_none_sec_fetch_site(client):
 @pytest.mark.asyncio
 async def test_csrf_blocks_mismatched_origin_header(client):
     resp = await client.post(
-        "/api/settings/test-ntfy",
+        "/api/push/test",
         headers={"Origin": "https://evil.example", "Host": "backup.example"},
     )
     assert resp.status_code == 403
@@ -72,7 +72,7 @@ async def test_csrf_blocks_mismatched_origin_header(client):
 @pytest.mark.asyncio
 async def test_csrf_allows_matching_origin_header(client):
     resp = await client.post(
-        "/api/settings/test-ntfy",
+        "/api/push/test",
         headers={"Origin": "https://backup.example", "Host": "backup.example"},
     )
     assert resp.status_code != 403
@@ -92,7 +92,7 @@ async def test_csrf_blocks_non_json_content_type_on_mutations(client):
 @pytest.mark.asyncio
 async def test_csrf_allows_json_content_type_with_charset(client):
     resp = await client.post(
-        "/api/settings/test-ntfy",
+        "/api/push/test",
         content=b"{}",
         headers={"Content-Type": "application/json; charset=utf-8"},
     )

@@ -99,8 +99,6 @@ async def start_scheduler() -> None:
         if settings is None:
             settings = AppSettings(
                 id=1,
-                ntfy_server_url="https://ntfy.sh",
-                ntfy_topic="",
                 default_job_timeout_hours=24,
             )
             session.add(settings)

@@ -166,16 +166,27 @@ describe('request shapes', () => {
     { name: 'getSettings', call: () => api.getSettings(), path: '/api/settings' },
     {
       name: 'updateSettings',
-      call: () => api.updateSettings({ ntfy_topic: 'backups' }),
+      call: () => api.updateSettings({ default_job_timeout_hours: 12 }),
       path: '/api/settings',
       method: 'PUT',
-      body: { ntfy_topic: 'backups' },
+      body: { default_job_timeout_hours: 12 },
     },
+    { name: 'getPushState', call: () => api.getPushState(), path: '/api/push' },
     {
-      name: 'testNtfy',
-      call: () => api.testNtfy(),
-      path: '/api/settings/test-ntfy',
+      name: 'addPushSubscription',
+      call: () =>
+        api.addPushSubscription({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/a',
+          keys: { p256dh: 'p256', auth: 'auth' },
+          label: 'Pixel',
+        }),
+      path: '/api/push/subscriptions',
       method: 'POST',
+      body: {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/a',
+        keys: { p256dh: 'p256', auth: 'auth' },
+        label: 'Pixel',
+      },
     },
     {
       name: 'checkResticUpdate',

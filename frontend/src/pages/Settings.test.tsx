@@ -9,9 +9,6 @@ vi.mock('../lib/api')
 
 const makeSettings = (overrides: Partial<AppSettings> = {}): AppSettings => ({
   id: 1,
-  ntfy_server_url: 'https://ntfy.sh',
-  ntfy_topic: 'backup-alerts',
-  ntfy_token: null,
   notify_on_start: false,
   notify_on_success: true,
   notify_on_failure: true,
@@ -46,31 +43,25 @@ const updateCheckUnknown: ResticUpdateCheck = {
 beforeEach(() => {
   vi.mocked(api.getSettings).mockResolvedValue(makeSettings())
   vi.mocked(api.updateSettings).mockResolvedValue(makeSettings())
-  vi.mocked(api.testNtfy).mockResolvedValue({ ok: true })
+  vi.mocked(api.getPushState).mockResolvedValue({
+    vapid_public_key: 'BTestVapidKey',
+    subscriptions: [
+      {
+        id: 1,
+        endpoint_hash: 'hash-1',
+        label: 'Pixel 10 Pro',
+        created_at: '2026-12-03T10:00:00Z',
+      },
+    ],
+  })
+  vi.mocked(api.sendTestPush).mockResolvedValue(undefined)
   vi.mocked(api.checkResticUpdate).mockResolvedValue(updateCheckUpToDate)
   vi.mocked(api.listDestinationMounts).mockResolvedValue(['main', 'backup'])
   vi.mocked(api.renameDestination).mockResolvedValue({ affected_jobs: [] })
 })
 
 describe('Settings', () => {
-  describe('ntfy form fields', () => {
-    it('shows ntfy server URL field', async () => {
-      renderWithProviders(<Settings />)
-      await waitFor(() =>
-        expect(screen.getByLabelText(/server.*url|ntfy.*url/i)).toBeInTheDocument()
-      )
-    })
-
-    it('shows ntfy topic field', async () => {
-      renderWithProviders(<Settings />)
-      await waitFor(() => expect(screen.getByLabelText(/topic/i)).toBeInTheDocument())
-    })
-
-    it('shows optional token field', async () => {
-      renderWithProviders(<Settings />)
-      await waitFor(() => expect(screen.getByLabelText(/token/i)).toBeInTheDocument())
-    })
-
+  describe('notification settings', () => {
     it('shows notify_on_success checkbox', async () => {
       renderWithProviders(<Settings />)
       await waitFor(() =>
@@ -85,76 +76,35 @@ describe('Settings', () => {
       )
     })
 
-    it('populates fields with current settings', async () => {
-      vi.mocked(api.getSettings).mockResolvedValue(
-        makeSettings({ ntfy_topic: 'my-alerts', ntfy_server_url: 'https://ntfy.example.com' })
-      )
+    it('does not render removed ntfy fields', async () => {
       renderWithProviders(<Settings />)
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('my-alerts')).toBeInTheDocument()
-        expect(screen.getByDisplayValue('https://ntfy.example.com')).toBeInTheDocument()
-      })
+      await waitFor(() => screen.getByLabelText(/notify.*failure/i))
+      expect(screen.queryByLabelText(/ntfy/i)).not.toBeInTheDocument()
+      expect(screen.queryByLabelText(/topic/i)).not.toBeInTheDocument()
     })
 
     it('calls updateSettings on save', async () => {
       const user = userEvent.setup()
       renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/topic/i))
+      await waitFor(() => screen.getByLabelText(/notify.*failure/i))
       await user.click(screen.getByRole('button', { name: /save/i }))
       expect(vi.mocked(api.updateSettings)).toHaveBeenCalled()
     })
 
     it('preserves the stored metadata_timeout_seconds when saving', async () => {
-      // The Settings page has no field for metadata_timeout_seconds; the
-      // backend defaults an omitted value to 600, so the save payload must
-      // carry the loaded value through or every save silently resets it.
       const user = userEvent.setup()
       vi.mocked(api.getSettings).mockResolvedValue(makeSettings({ metadata_timeout_seconds: 1200 }))
       renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/topic/i))
+      await waitFor(() => screen.getByLabelText(/notify.*failure/i))
       await user.click(screen.getByRole('button', { name: /save/i }))
       expect(vi.mocked(api.updateSettings)).toHaveBeenCalledWith(
         expect.objectContaining({ metadata_timeout_seconds: 1200 })
       )
     })
-
-    it('sends null ntfy_token when the field was not touched (keep stored token)', async () => {
-      const user = userEvent.setup()
-      renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/topic/i))
-      await user.click(screen.getByRole('button', { name: /save/i }))
-      expect(vi.mocked(api.updateSettings)).toHaveBeenCalledWith(
-        expect.objectContaining({ ntfy_token: null })
-      )
-    })
-
-    it('sends the typed ntfy_token when the user sets one', async () => {
-      const user = userEvent.setup()
-      renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/token/i))
-      await user.type(screen.getByLabelText(/token/i), 'tok-123')
-      await user.click(screen.getByRole('button', { name: /save/i }))
-      expect(vi.mocked(api.updateSettings)).toHaveBeenCalledWith(
-        expect.objectContaining({ ntfy_token: 'tok-123' })
-      )
-    })
-
-    it('sends an empty ntfy_token when the user types and clears it (clear stored token)', async () => {
-      const user = userEvent.setup()
-      renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/token/i))
-      const tokenInput = screen.getByLabelText(/token/i)
-      await user.type(tokenInput, 'tok-123')
-      await user.clear(tokenInput)
-      await user.click(screen.getByRole('button', { name: /save/i }))
-      expect(vi.mocked(api.updateSettings)).toHaveBeenCalledWith(
-        expect.objectContaining({ ntfy_token: '' })
-      )
-    })
   })
 
   describe('Test Notification button', () => {
-    it('shows Test Notification button', async () => {
+    it('shows Send test notification button', async () => {
       renderWithProviders(<Settings />)
       await waitFor(() =>
         expect(screen.getByRole('button', { name: /test.*notif|send.*test/i })).toBeInTheDocument()
@@ -163,21 +113,21 @@ describe('Settings', () => {
 
     it('shows success message when test succeeds', async () => {
       const user = userEvent.setup()
-      vi.mocked(api.testNtfy).mockResolvedValue({ ok: true })
+      vi.mocked(api.sendTestPush).mockResolvedValue(undefined)
       renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByRole('button', { name: /test.*notif|send.*test/i }))
+      await waitFor(() => screen.getByText('Pixel 10 Pro'))
       await user.click(screen.getByRole('button', { name: /test.*notif|send.*test/i }))
       await waitFor(() => expect(screen.getByText(/sent|success|delivered/i)).toBeInTheDocument())
     })
 
     it('shows error message when test fails', async () => {
       const user = userEvent.setup()
-      vi.mocked(api.testNtfy).mockResolvedValue({ ok: false, error: 'connection refused' })
+      vi.mocked(api.sendTestPush).mockRejectedValue(new Error('No device accepted'))
       renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByRole('button', { name: /test.*notif|send.*test/i }))
+      await waitFor(() => screen.getByText('Pixel 10 Pro'))
       await user.click(screen.getByRole('button', { name: /test.*notif|send.*test/i }))
       await waitFor(() =>
-        expect(screen.getByText(/failed|error|connection refused/i)).toBeInTheDocument()
+        expect(screen.getByText(/failed|error|no device accepted/i)).toBeInTheDocument()
       )
     })
   })
@@ -505,7 +455,7 @@ describe('Settings', () => {
         Object.assign(new Error('Server Error'), { status: 500 })
       )
       renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/topic/i))
+      await waitFor(() => screen.getByLabelText(/notify.*failure/i))
       await user.click(screen.getByRole('button', { name: /save/i }))
       await waitFor(() =>
         expect(screen.getByText(/error|failed|could not save/i)).toBeInTheDocument()
@@ -516,23 +466,12 @@ describe('Settings', () => {
   describe('tooltip help', () => {
     it('renders a "More info" tooltip trigger for every setting field', async () => {
       renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/topic/i))
-      // One per: server URL, topic, token, notify_on_start, notify_on_success,
-      // notify_on_failure, notify_on_warning, notify_on_verification, timeout,
-      // keep_last_runs, auto_unlock. That's 11.
+      await waitFor(() => screen.getByLabelText(/notify.*failure/i))
+      // One per: notify_on_start, notify_on_success, notify_on_failure,
+      // notify_on_warning, notify_on_verification, timeout, keep_last_runs,
+      // auto_unlock, renameOldLabel, renameNewLabel. That's 10.
       const infoButtons = screen.getAllByRole('button', { name: /more info/i })
-      expect(infoButtons.length).toBeGreaterThanOrEqual(11)
-    })
-
-    it('links the ntfy server URL input to help text via aria-describedby', async () => {
-      renderWithProviders(<Settings />)
-      await waitFor(() => screen.getByLabelText(/server.*url|ntfy.*url/i))
-      const input = screen.getByLabelText(/server.*url|ntfy.*url/i)
-      const id = input.getAttribute('aria-describedby')
-      expect(id).toBeTruthy()
-      const help = document.getElementById(id!)
-      expect(help).toBeInTheDocument()
-      expect(help!.textContent).toMatch(/ntfy/i)
+      expect(infoButtons.length).toBeGreaterThanOrEqual(8)
     })
 
     it('links the default timeout input to help text via aria-describedby', async () => {

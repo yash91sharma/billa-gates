@@ -317,14 +317,12 @@ async def test_run_backup_canceled_sends_canceled_notification(engine):
     from app.db.models import AppSettings
     from app.services import backup_runner, process_registry, run_notifications
 
-    # Configure ntfy on the settings row so notifications actually fire.
+    # Configure settings row so notifications fire.
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as s:
         s.add(
             AppSettings(
                 id=1,
-                ntfy_server_url="https://ntfy.test",
-                ntfy_topic="t",
                 notify_on_start=False,
                 notify_on_success=True,
                 notify_on_failure=True,
@@ -364,9 +362,7 @@ async def test_run_backup_canceled_sends_canceled_notification(engine):
         await backup_runner.run_backup(uuid.UUID(job_id), uuid.UUID(run_id))
 
     # At least one notification call should mention "canceled" in the title.
-    titles = [
-        call.args[2] for call in notify_mock.call_args_list if len(call.args) >= 3
-    ]
+    titles = [call.args[0].title for call in notify_mock.call_args_list if call.args]
     assert any("canceled" in t.lower() for t in titles), (
         f"No canceled notification fired. Titles: {titles}"
     )
@@ -513,44 +509,20 @@ async def test_cancel_endpoint_202_without_registered_subprocess(client, engine)
 # ── 5. Canceled-branch notification ───────────────────────────────────────────
 
 
-async def test_send_notification_canceled_branch_invokes_httpx():
-    """notifications.send_notification works for canceled titles like any
-    other ntfy push — the branch difference is in backup_runner, but the
-    sanity check here ensures titles containing 'canceled' make it through."""
-    from app.services import notifications
+async def test_send_notification_canceled_branch_invokes_web_push():
+    """RunNotifier.canceled dispatches a high-priority Web Push message."""
+    from app.services.run_notifications import RunNotifier, RunSettings
 
-    sent: list[dict] = []
+    sender = AsyncMock(return_value="sent")
+    settings = RunSettings(notify_on_warning=True)
+    notifier = RunNotifier(settings, "My Job", factory=MagicMock(), run_path="/runs/1")
+    with patch("app.services.run_notifications.send_all", sender):
+        await notifier.canceled(12, kind_label="Backup")
 
-    class _FakeResp:
-        def raise_for_status(self) -> None:
-            return None
-
-    class _FakeClient:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a, **kw):
-            return False
-
-        async def post(self, url: str, headers=None, json=None):
-            sent.append({"url": url, "json": json})
-            return _FakeResp()
-
-    fake_httpx = MagicMock()
-    fake_httpx.AsyncClient = _FakeClient
-
-    import sys
-
-    with patch.dict(sys.modules, {"httpx": fake_httpx}):
-        await notifications.send_notification(
-            "https://ntfy.test",
-            "topic",
-            "Backup canceled: My Job",
-            "Duration: 12s",
-        )
-
-    assert sent, "Expected an HTTP POST to be issued for the canceled notification"
-    assert "canceled" in sent[0]["json"]["title"].lower()
+    sender.assert_called_once()
+    msg = sender.call_args.args[0]
+    assert "canceled" in msg.title.lower()
+    assert msg.priority == "high"
 
 
 # ── 5. run_prune / run_check honor the cancel flag ────────────────────────────
@@ -687,8 +659,6 @@ async def test_run_check_canceled_sends_warning_notification(engine):
         s.add(
             AppSettings(
                 id=1,
-                ntfy_server_url="https://ntfy.test",
-                ntfy_topic="t",
                 notify_on_warning=True,
             )
         )
@@ -712,9 +682,7 @@ async def test_run_check_canceled_sends_warning_notification(engine):
             uuid.UUID(job_id), uuid.UUID(run_id), "structural", None, None
         )
 
-    titles = [
-        call.args[2] for call in notify_mock.call_args_list if len(call.args) >= 3
-    ]
+    titles = [call.args[0].title for call in notify_mock.call_args_list if call.args]
     assert any("canceled" in t.lower() for t in titles), (
         f"No canceled notification fired. Titles: {titles}"
     )

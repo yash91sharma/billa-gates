@@ -5,29 +5,15 @@ import * as api from '../lib/api'
 import FieldLabel, { HelpIcon, helpId, labelId, type FieldHelp } from '../components/FieldLabel'
 import PageHeader from '../components/PageHeader'
 import Passkeys from '../components/Passkeys'
+import PushNotifications from '../components/PushNotifications'
 import { Button } from '../components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
+import { Separator } from '../components/ui/separator'
 import { Switch } from '../components/ui/switch'
 import { TooltipProvider } from '../components/ui/tooltip'
 
 const HELP: Record<string, FieldHelp> = {
-  ntfyServerUrl: {
-    label: 'Ntfy Server URL',
-    description: 'Base URL of the ntfy server that push notifications are posted to.',
-    example: 'https://ntfy.sh',
-  },
-  ntfyTopic: {
-    label: 'Topic',
-    description:
-      'Ntfy topic that messages are posted to. Anyone who knows the topic name can read your alerts — pick something hard to guess.',
-    example: 'backups-9f2c',
-  },
-  ntfyToken: {
-    label: 'Auth Token',
-    optional: true,
-    description: 'Bearer token for authenticated ntfy topics on self-hosted servers.',
-  },
   notifyOnStart: {
     label: 'Notify on start',
     description:
@@ -84,13 +70,6 @@ const HELP: Record<string, FieldHelp> = {
 }
 
 export default function Settings() {
-  const [serverUrl, setServerUrl] = useState('')
-  const [topic, setTopic] = useState('')
-  const [token, setToken] = useState('')
-  // The API never returns the stored token, so the field always loads empty.
-  // Only send its value when the user actually touched it: null = keep the
-  // stored token, '' = explicitly clear it.
-  const [tokenDirty, setTokenDirty] = useState(false)
   const [notifyStart, setNotifyStart] = useState(false)
   const [notifySuccess, setNotifySuccess] = useState(false)
   const [notifyFailure, setNotifyFailure] = useState(false)
@@ -103,7 +82,6 @@ export default function Settings() {
   // backend default (600) doesn't silently overwrite a stored value.
   const [metadataTimeout, setMetadataTimeout] = useState(600)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [ntfyMessage, setNtfyMessage] = useState<string | null>(null)
   const [oldLabel, setOldLabel] = useState('')
   const [newLabel, setNewLabel] = useState('')
   const [renameResult, setRenameResult] = useState<string | null>(null)
@@ -129,9 +107,6 @@ export default function Settings() {
 
   useEffect(() => {
     if (settings) {
-      setServerUrl(settings.ntfy_server_url ?? '')
-      setTopic(settings.ntfy_topic ?? '')
-      setToken(settings.ntfy_token ?? '')
       setNotifyStart(settings.notify_on_start)
       setNotifySuccess(settings.notify_on_success)
       setNotifyFailure(settings.notify_on_failure)
@@ -174,9 +149,6 @@ export default function Settings() {
     setSaveError(null)
     try {
       await api.updateSettings({
-        ntfy_server_url: serverUrl,
-        ntfy_topic: topic,
-        ntfy_token: tokenDirty ? token : null,
         notify_on_start: notifyStart,
         notify_on_success: notifySuccess,
         notify_on_failure: notifyFailure,
@@ -187,26 +159,9 @@ export default function Settings() {
         auto_unlock: autoUnlock,
         metadata_timeout_seconds: metadataTimeout,
       })
-      // Saving used to give no sign at all that anything had happened — the
-      // button just stopped being pressed. A failure still renders inline
-      // below the form, where it stays put.
       toast.success('Settings saved')
     } catch {
       setSaveError('Error: failed to save settings.')
-    }
-  }
-
-  async function handleTestNtfy() {
-    setNtfyMessage(null)
-    try {
-      const result = await api.testNtfy()
-      if (result.ok) {
-        setNtfyMessage('Notification delivered.')
-      } else {
-        setNtfyMessage(`Failed: ${result.error ?? 'unknown error'}`)
-      }
-    } catch {
-      setNtfyMessage('Failed to send test notification.')
     }
   }
 
@@ -241,43 +196,14 @@ export default function Settings() {
         <Card>
           <CardHeader>
             <CardTitle as="h2">Notifications</CardTitle>
+            <CardDescription>
+              End-to-end encrypted Web Push alerts to browsers and installed PWAs.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div>
-                <FieldLabel htmlFor="ntfy-server-url" help={HELP.ntfyServerUrl} />
-                <Input
-                  id="ntfy-server-url"
-                  type="text"
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  aria-describedby={helpId('ntfy-server-url')}
-                />
-              </div>
-              <div>
-                <FieldLabel htmlFor="ntfy-topic" help={HELP.ntfyTopic} />
-                <Input
-                  id="ntfy-topic"
-                  type="text"
-                  value={topic}
-                  onChange={(e) => setTopic(e.target.value)}
-                  aria-describedby={helpId('ntfy-topic')}
-                />
-              </div>
-              <div>
-                <FieldLabel htmlFor="ntfy-token" help={HELP.ntfyToken} />
-                <Input
-                  id="ntfy-token"
-                  type="password"
-                  value={token}
-                  onChange={(e) => {
-                    setToken(e.target.value)
-                    setTokenDirty(true)
-                  }}
-                  aria-describedby={helpId('ntfy-token')}
-                />
-              </div>
-            </div>
+            <PushNotifications />
+
+            <Separator />
 
             <div className="divide-y divide-border rounded-lg border border-border">
               <ToggleRow
@@ -351,12 +277,7 @@ export default function Settings() {
               <Button size="lg" onClick={handleSave}>
                 Save
               </Button>
-              <Button variant="outline" size="lg" onClick={handleTestNtfy}>
-                Test Notification
-              </Button>
             </div>
-
-            {ntfyMessage && <p className="text-sm">{ntfyMessage}</p>}
           </CardContent>
         </Card>
 

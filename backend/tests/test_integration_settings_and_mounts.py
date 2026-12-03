@@ -28,115 +28,35 @@ from tests.conftest import make_job_payload
 
 
 async def test_settings_get_update_roundtrip(client: AsyncClient) -> None:
-    """GET defaults → PUT updates → GET reflects new values; ntfy_token is
-    accepted on input but never returned (security invariant)."""
-    # GET on a fresh DB creates the singleton row with defaults.
+    """GET defaults → PUT updates → GET reflects new values."""
     initial = await client.get("/api/settings")
     assert initial.status_code == 200
-    assert initial.json()["ntfy_token"] is None  # never returned
+    assert initial.json()["default_job_timeout_hours"] == 24
 
-    # PUT with new values, including a token.
     update_payload = {
-        "ntfy_server_url": "https://ntfy.example.com",
-        "ntfy_topic": "home-backup",
-        "ntfy_token": "secret-token-do-not-leak",
         "notify_on_start": False,
         "notify_on_success": True,
         "notify_on_failure": True,
+        "notify_on_warning": True,
         "notify_on_verification": False,
         "default_job_timeout_hours": 12,
     }
     update_resp = await client.put("/api/settings", json=update_payload)
     assert update_resp.status_code == 200
     updated = update_resp.json()
-    assert updated["ntfy_server_url"] == "https://ntfy.example.com"
-    assert updated["ntfy_topic"] == "home-backup"
     assert updated["default_job_timeout_hours"] == 12
     assert updated["notify_on_start"] is False
-    # Token never returned, even on the response that just accepted it.
-    assert updated["ntfy_token"] is None
+    assert updated["notify_on_verification"] is False
 
-    # Re-GET shows persisted values.
     final = await client.get("/api/settings")
-    assert final.json()["ntfy_topic"] == "home-backup"
-    assert final.json()["ntfy_token"] is None
+    assert final.json()["default_job_timeout_hours"] == 12
+    assert final.json()["notify_on_start"] is False
 
 
-# ── Test ntfy notification ───────────────────────────────────────────────────
-
-
-async def test_test_ntfy_success(client: AsyncClient) -> None:
-    """POST /settings/test-ntfy → 200 from the mocked ntfy server → ok=True."""
-    # Configure a topic first.
-    await client.put(
-        "/api/settings",
-        json={
-            "ntfy_server_url": "https://ntfy.example.com",
-            "ntfy_topic": "alerts",
-            "ntfy_token": None,
-            "notify_on_start": True,
-            "notify_on_success": True,
-            "notify_on_failure": True,
-            "notify_on_verification": True,
-            "default_job_timeout_hours": 24,
-        },
-    )
-
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.text = "ok"
-
-    mock_client = AsyncMock()
-    mock_client.__aenter__.return_value.post = AsyncMock(return_value=mock_response)
-    mock_client.__aexit__.return_value = None
-
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        resp = await client.post("/api/settings/test-ntfy")
-    assert resp.status_code == 200
-    assert resp.json() == {"ok": True, "error": None}
-
-
-async def test_test_ntfy_failure_returns_error_field(client: AsyncClient) -> None:
-    """When the ntfy server returns non-200, the route returns ok=False with
-    an error string — it never raises an HTTPException so the UI can show
-    the user a useful message."""
-    await client.put(
-        "/api/settings",
-        json={
-            "ntfy_server_url": "https://ntfy.example.com",
-            "ntfy_topic": "alerts",
-            "ntfy_token": None,
-            "notify_on_start": True,
-            "notify_on_success": True,
-            "notify_on_failure": True,
-            "notify_on_verification": True,
-            "default_job_timeout_hours": 24,
-        },
-    )
-
-    mock_response = MagicMock()
-    mock_response.status_code = 401
-    mock_response.text = "unauthorized"
-
-    mock_client = AsyncMock()
-    mock_client.__aenter__.return_value.post = AsyncMock(return_value=mock_response)
-    mock_client.__aexit__.return_value = None
-
-    with patch("httpx.AsyncClient", return_value=mock_client):
-        resp = await client.post("/api/settings/test-ntfy")
-    assert resp.status_code == 200  # never raises
-    body = resp.json()
-    assert body["ok"] is False
-    assert body["error"] is not None
-    assert "401" in body["error"]
-
-
-async def test_test_ntfy_empty_topic_returns_422(client: AsyncClient) -> None:
-    """When ntfy_topic is empty, the route returns 422 (can't notify nowhere)."""
-    # Default settings have empty topic.
-    resp = await client.post("/api/settings/test-ntfy")
-    assert resp.status_code == 422
-    assert "topic" in resp.text.lower()
+async def test_push_test_without_subscription_returns_400(client: AsyncClient) -> None:
+    """POST /api/push/test with no subscribed devices returns 400."""
+    resp = await client.post("/api/push/test")
+    assert resp.status_code == 400
 
 
 # ── Mount listing ────────────────────────────────────────────────────────────
