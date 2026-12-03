@@ -14,10 +14,13 @@ import type {
 
 const BASE = '/api'
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function rawRequest(path: string, options?: RequestInit): Promise<Response> {
   const resp = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers as Record<string, string> | undefined),
+    },
   })
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({ detail: resp.statusText }))
@@ -26,7 +29,16 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       data: err,
     })
   }
+  return resp
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const resp = await rawRequest(path, options)
   return resp.json()
+}
+
+async function requestVoid(path: string, options?: RequestInit): Promise<void> {
+  await rawRequest(path, options)
 }
 
 // ── Jobs ──────────────────────────────────────────────────────────────────────
@@ -39,16 +51,9 @@ export const updateJob = (id: string, data: unknown) =>
 // DELETE returns 204 with no body, so it can't go through request<T>()'s
 // json parse — but non-ok responses (409 = run in progress) must still reject
 // with the same { status, data } shape so callers can surface them.
-export const deleteJob = async (id: string, deleteRepository = false): Promise<void> => {
+export const deleteJob = (id: string, deleteRepository = false): Promise<void> => {
   const query = deleteRepository ? '?delete_repository=true' : ''
-  const resp = await fetch(`${BASE}/jobs/${id}${query}`, { method: 'DELETE' })
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
-    throw Object.assign(new Error(err.detail ?? resp.statusText), {
-      status: resp.status,
-      data: err,
-    })
-  }
+  return requestVoid(`/jobs/${id}${query}`, { method: 'DELETE' })
 }
 export const triggerRun = (id: string) =>
   request<{ run_id: string }>(`/jobs/${id}/run`, { method: 'POST' })
@@ -81,16 +86,8 @@ export const getRestoreInstructions = (id: string) =>
 // ── Runs ──────────────────────────────────────────────────────────────────────
 export const getRecentRuns = (limit = 10) => request<BackupRun[]>(`/runs/recent?limit=${limit}`)
 export const getRun = (id: string) => request<BackupRun>(`/runs/${id}`)
-export const cancelRun = async (id: string): Promise<void> => {
-  const resp = await fetch(`${BASE}/runs/${id}/cancel`, { method: 'POST' })
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
-    throw Object.assign(new Error(err.detail ?? resp.statusText), {
-      status: resp.status,
-      data: err,
-    })
-  }
-}
+export const cancelRun = (id: string): Promise<void> =>
+  requestVoid(`/runs/${id}/cancel`, { method: 'POST' })
 
 // ── Mounts ────────────────────────────────────────────────────────────────────
 export const listSourceMounts = () => request<string[]>('/mounts/sources')

@@ -12,10 +12,10 @@ from typing import AsyncGenerator
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.api.headers import SecurityHeadersMiddleware
 from app.api.routes import jobs, mounts, runs
 from app.api.routes import settings as settings_router
 from app.core import config as config_module
@@ -46,15 +46,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 app = FastAPI(
     lifespan=lifespan,
-    docs_url="/api/docs",
-    openapi_url="/api/openapi.json",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Content-Type"],
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -79,6 +73,9 @@ async def validation_exception_handler(
 
 
 app.add_middleware(RequestLoggingMiddleware)
+# Outermost middleware: stamps security headers + API no-store and enforces
+# CSRF checks before any route handler or logging wrapper runs.
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ── API routers ───────────────────────────────────────────────────────────────
 
@@ -129,8 +126,11 @@ async def service_worker() -> Response:
 async def spa_catch_all(full_path: str) -> Response:
     """Serve index.html for any path not matched by an API route.
 
-    Enables client-side routing in the React SPA.
+    Enables client-side routing in the React SPA. Unknown /api/* paths return
+    a JSON 404 rather than falling through to index.html.
     """
+    if full_path == "api" or full_path.startswith("api/"):
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
     index = _STATIC_DIR / "index.html"
     if index.exists():
         return FileResponse(str(index))

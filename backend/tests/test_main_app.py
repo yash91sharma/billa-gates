@@ -89,23 +89,12 @@ async def test_the_catch_all_does_not_shadow_any_api_router(client, static_dir):
         assert "Billa-Gates SPA" not in resp.text, path
 
 
-async def test_an_unknown_api_path_falls_through_to_the_spa_shell(client, static_dir):
-    """An unmatched `/api/*` path returns index.html with a 200, not a 404.
-
-    The catch-all is mounted at the root (`/{full_path:path}`) with no prefix,
-    so it swallows unmatched `/api/*` paths too — the same trap as `/health`
-    one test down. Pinned because of what it does to the client: `lib/api.ts`
-    calls `resp.json()` on any ok response, so a mistyped or removed endpoint
-    surfaces as a JSON parse error ("Unexpected token <") rather than as the
-    404 the caller's `err.status` branches are written for.
-
-    This is behaviour, not a recommendation — if the catch-all ever grows an
-    `/api/` guard, this test is the one to update.
-    """
+async def test_an_unknown_api_path_returns_json_404(client, static_dir):
+    """An unmatched `/api/*` path returns a JSON 404 rather than index.html."""
     resp = await client.get("/api/does-not-exist")
 
-    assert resp.status_code == 200
-    assert "Billa-Gates SPA" in resp.text
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Not Found"
 
 
 async def test_bare_health_is_the_spa_shell_not_the_health_endpoint(client, static_dir):
@@ -251,43 +240,33 @@ def test_request_logging_middleware_is_installed():
     assert any(m.cls is RequestLoggingMiddleware for m in app.user_middleware)
 
 
-async def test_cors_allows_the_vite_dev_server_origin(client):
-    """`npm run dev` serves the UI from :5173 and proxies /api."""
-    resp = await client.options(
-        "/api/jobs",
-        headers={
-            "Origin": "http://localhost:5173",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
+def test_security_headers_middleware_is_installed():
+    from app.api.headers import SecurityHeadersMiddleware
 
-    assert resp.status_code == 200
-    assert resp.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert any(m.cls is SecurityHeadersMiddleware for m in app.user_middleware)
 
 
-async def test_cors_does_not_echo_an_arbitrary_origin(client):
-    """The allow-list is explicit; a wildcard would let any page call the API."""
-    resp = await client.options(
-        "/api/jobs",
-        headers={
-            "Origin": "https://evil.example",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-
-    assert resp.headers.get("access-control-allow-origin") != "https://evil.example"
-    assert resp.headers.get("access-control-allow-origin") != "*"
-
-
-# ── Docs / OpenAPI live under /api so the catch-all cannot shadow them ───────
+async def test_cors_does_not_echo_cross_origin_headers(client):
+    """Cross-origin requests are not granted CORS headers; Vite proxies /api."""
+    for origin in ("http://localhost:5173", "https://evil.example"):
+        resp = await client.options(
+            "/api/jobs",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert "access-control-allow-origin" not in resp.headers
 
 
-async def test_openapi_and_docs_are_served_under_the_api_prefix(client, static_dir):
-    """Both are configured off the default root paths; at the root they would
-    be indistinguishable from a client-side route."""
-    schema = await client.get("/api/openapi.json")
-    assert schema.status_code == 200
-    assert schema.json()["openapi"].startswith("3.")
+# ── Docs / OpenAPI are disabled so schema and CDN assets are never exposed ───
 
-    # The default locations are just SPA routes.
+
+async def test_openapi_and_docs_are_disabled(client, static_dir):
+    """Unauthenticated docs/OpenAPI endpoints are turned off."""
+    assert (await client.get("/api/openapi.json")).status_code == 404
+    assert (await client.get("/api/docs")).status_code == 404
+    assert (await client.get("/api/redoc")).status_code == 404
+
+    # Non-API paths still fall through to the SPA shell.
     assert "Billa-Gates SPA" in (await client.get("/docs")).text
