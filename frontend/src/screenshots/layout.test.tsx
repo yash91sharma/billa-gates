@@ -5,14 +5,14 @@
  * the expanded and collapsed visual states. The mobile overlay variant is
  * captured by shrinking the viewport on the Layout itself.
  */
-import { render } from '@testing-library/react'
 import { page } from 'vitest/browser'
 import { capture } from './capture'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, test } from 'vitest'
 
 import Layout from '../components/Layout'
 import Sidebar from '../components/Sidebar'
+import { renderWithProviders } from '../test/utils'
 
 const OUT = '../../screenshots/components'
 
@@ -32,19 +32,18 @@ afterEach(() => {
 function renderSidebarOnly(expanded: boolean) {
   // Sidebar lives inside the same `aside` shell Layout would normally provide,
   // so the screenshot matches what users see in the real app.
-  return render(
-    <MemoryRouter initialEntries={['/jobs']}>
-      <div
-        style={{
-          width: expanded ? 240 : 64,
-          height: 480,
-          borderRight: '1px solid hsl(var(--border))',
-          background: 'hsl(var(--card))',
-        }}
-      >
-        <Sidebar expanded={expanded} onToggle={() => {}} />
-      </div>
-    </MemoryRouter>
+  return renderWithProviders(
+    <div
+      style={{
+        width: expanded ? 240 : 64,
+        height: 480,
+        borderRight: '1px solid hsl(var(--border))',
+        background: 'hsl(var(--card))',
+      }}
+    >
+      <Sidebar expanded={expanded} onToggle={() => {}} />
+    </div>,
+    { route: '/jobs' }
   )
 }
 
@@ -61,22 +60,21 @@ test('Sidebar - collapsed', async () => {
 })
 
 test('Layout - desktop default', async () => {
-  const result = render(
-    <MemoryRouter initialEntries={['/']}>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route
-            path="/"
-            element={
-              <div style={{ padding: 24 }}>
-                <h1 style={{ fontSize: 24, fontWeight: 600 }}>Page content</h1>
-                <p>The sidebar lives on the left.</p>
-              </div>
-            }
-          />
-        </Route>
-      </Routes>
-    </MemoryRouter>
+  const result = renderWithProviders(
+    <Routes>
+      <Route element={<Layout />}>
+        <Route
+          path="/"
+          element={
+            <div style={{ padding: 24 }}>
+              <h1 style={{ fontSize: 24, fontWeight: 600 }}>Page content</h1>
+              <p>The sidebar lives on the left.</p>
+            </div>
+          }
+        />
+      </Route>
+    </Routes>,
+    { route: '/' }
   )
   cleanup = result.unmount
   await capture(`${OUT}/Layout--desktop.png`)

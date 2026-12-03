@@ -21,6 +21,7 @@ import CapacityBar from '../components/CapacityBar'
 import EmptyState from '../components/EmptyState'
 import FieldLabel from '../components/FieldLabel'
 import PageHeader from '../components/PageHeader'
+import PrivacyCover from '../components/PrivacyCover'
 import RefreshCountdown from '../components/RefreshCountdown'
 import RestoreCard from '../components/RestoreCard'
 import RunStatusBadge from '../components/RunStatusBadge'
@@ -453,3 +454,10 @@ for (const { name, tab, info } of RESTORE_SCENARIOS) {
     await capture(`${OUT}/RestoreCard--${name}.png`)
   })
 }
+
+test('PrivacyCover - full screen overlay', async () => {
+  await WIDE()
+  const result = render(<PrivacyCover />)
+  cleanup = result.unmount
+  await capture(`${OUT}/PrivacyCover.png`)
+})

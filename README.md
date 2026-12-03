@@ -23,7 +23,13 @@ notified.
 - **Snapshots and run history** — read live from restic, alongside the exact restic commands each
   job runs.
 - **Destinations page** — total, used and free space per backup drive.
-- **Notifications** — run results pushed to ntfy.
+- **Encrypted Web Push notifications** — end-to-end encrypted (RFC 8291) browser and PWA alerts per
+  device with deep links to run details; no external ntfy server required.
+- **Authentication & passkeys** — single-admin Argon2id password + TOTP MFA, fingerprint / Face ID
+  passkey sign-in on desktop and mobile PWA, per-tab 5-minute idle lock, and a mobile app-switcher
+  privacy cover.
+- **Secrets encrypted at rest** — repository passwords, TOTP secrets, VAPID keys, and push
+  subscriptions encrypted with scrypt + Fernet when `BG_SECRET_KEY` is configured.
 - **Single container** — one image serves the API and the UI; state is one SQLite file.
 
 ## Screenshots
@@ -59,6 +65,13 @@ file.
 mkdir -p billa-gates/data && cd billa-gates
 ```
 
+Generate a random secret key to encrypt stored repository passwords, TOTP secrets, VAPID keys, and
+push subscriptions at rest:
+
+```bash
+openssl rand -base64 32
+```
+
 `docker-compose.yml`:
 
 ```yaml
@@ -67,9 +80,15 @@ services:
     image: yash91sharma/billa-gates:latest
     container_name: billa-gates
     ports:
-      - '12345:12345'
+      - '127.0.0.1:12345:12345' # put behind an HTTPS reverse proxy (Traefik, Caddy, Tailscale Serve)
     environment:
       - TZ=America/Los_Angeles # timezone for cron schedules
+      - BG_SECRET_KEY=replace-with-openssl-rand-base64-32 # or use BG_SECRET_KEY_FILE=/run/secrets/bg_key
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     volumes:
       # Sources (read-only): one line per folder to back up.
       # The label after /sources/ is what the UI shows.
@@ -93,9 +112,52 @@ services:
 docker compose up -d
 ```
 
-Open `http://<host>:12345`.
+### 3. First-time setup, passkeys & Web Push
+
+Session cookies are marked `Secure`, and WebAuthn passkeys and Web Push require a secure context
+(HTTPS, or `http://localhost` for local testing). Serve Billa-Gates behind an HTTPS reverse proxy
+such as Traefik, Caddy, Nginx, or Tailscale Serve.
+
+1. Read the one-time setup token from the container logs:
+
+   ```bash
+   docker logs billa-gates
+   ```
+
+2. Open `https://<your-host>` — you will land on **First-time setup**.
+3. Enter the setup token, choose an admin password (12+ characters), and scan the TOTP QR code with
+   your authenticator app.
+4. Once signed in, open **Settings** to:
+   - Register a **passkey** (Touch ID, Face ID, or fingerprint) for 1-tap sign-in on desktop and
+     mobile PWA.
+   - Enable **Web Push notifications** on this device (on iOS, install the app to your Home Screen
+     first via Safari's Share menu) and send a test alert.
 
 A job backs up a whole source mount. To back up a subfolder, mount it as its own source.
+
+### Account recovery & session CLI
+
+If you lose your password or authenticator app, or want to sign out every open browser tab:
+
+```bash
+# Reset admin credentials (also clears passkeys, active sessions, and push subscriptions)
+# and print a new one-time setup token on next restart:
+docker exec billa-gates python -m app.cli reset-admin
+
+# Sign out all active sessions immediately:
+docker exec billa-gates python -m app.cli revoke-sessions
+```
+
+### Upgrading from v1.x
+
+`v2.0.0` removes ntfy in favor of built-in encrypted Web Push notifications and adds mandatory
+single-admin authentication. Existing backup jobs, schedules, and run history migrate automatically:
+
+1. Set `BG_SECRET_KEY` (or `BG_SECRET_KEY_FILE`) in your compose file — existing job passwords are
+   encrypted automatically on startup.
+2. Put Billa-Gates behind HTTPS, start `v2.0.0`, and complete **First-time setup** using the token
+   printed in `docker logs billa-gates`.
+3. Enable **Web Push notifications** in **Settings** on each device you want to alert.
 
 ## Restore
 

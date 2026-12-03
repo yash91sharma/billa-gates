@@ -29,8 +29,10 @@ import Dashboard from '../pages/Dashboard'
 import Destinations from '../pages/Destinations'
 import JobDetail from '../pages/JobDetail'
 import Jobs from '../pages/Jobs'
+import LoginPage from '../pages/LoginPage'
 import RunDetail from '../pages/RunDetail'
 import Settings from '../pages/Settings'
+import SetupPage from '../pages/SetupPage'
 import { renderWithProviders } from '../test/utils'
 
 vi.mock('../lib/api')
@@ -379,6 +381,40 @@ beforeEach(() => {
   vi.mocked(api.getRun).mockResolvedValue(run)
   vi.mocked(api.getHealth).mockResolvedValue(health)
   vi.mocked(api.getSettings).mockResolvedValue(settings)
+  vi.mocked(api.getAuthState).mockResolvedValue({
+    setup_required: false,
+    logged_in: true,
+    has_passkeys: true,
+    idle_timeout_seconds: 300,
+    expires_at: '2026-06-01T12:05:00Z',
+  })
+  vi.mocked(api.getPasskeys).mockResolvedValue({
+    rp_id: 'backup.example.com',
+    user_id: 'YWRtaW4',
+    passkeys: [
+      {
+        id: 1,
+        credential_id: 'cred-macbook-touch-id',
+        label: 'MacBook Touch ID',
+        rp_id: 'backup.example.com',
+        backed_up: true,
+        created_at: '2026-05-10T09:00:00Z',
+        last_used_at: '2026-06-01T11:45:00Z',
+      },
+    ],
+  })
+  vi.mocked(api.getPushState).mockResolvedValue({
+    vapid_public_key:
+      'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+    subscriptions: [
+      {
+        id: 1,
+        endpoint_hash: 'a1b2c3d4e5f6',
+        label: 'iPhone Safari',
+        created_at: '2026-05-12T18:30:00Z',
+      },
+    ],
+  })
   vi.mocked(api.checkResticUpdate).mockResolvedValue({
     current: '0.17.3',
     latest: '0.17.3',
@@ -759,17 +795,65 @@ test('RunDetail - canceled run', async () => {
 })
 
 test('Settings - populated', async () => {
+  await page.viewport(1280, 1650)
   const result = renderPage('/settings', <Settings />)
   cleanup = result.unmount
   await waitFor(
     () => {
-      if (!result.container.textContent?.includes('Send test notification')) {
+      const text = result.container.textContent ?? ''
+      if (!text.includes('Send test notification') || !text.includes('MacBook Touch ID')) {
         throw new Error('settings not ready')
       }
     },
-    { timeout: 1000 }
+    { timeout: 2000 }
   )
   await capture(`${OUT}/Settings.png`)
+})
+
+test('LoginPage - with passkey button', async () => {
+  vi.mocked(api.getAuthState).mockResolvedValue({
+    setup_required: false,
+    logged_in: false,
+    has_passkeys: true,
+    idle_timeout_seconds: 300,
+    expires_at: null,
+  })
+  const result = renderWithProviders(
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+    </Routes>,
+    { route: '/login' }
+  )
+  cleanup = result.unmount
+  await waitFor(() => {
+    if (!result.container.textContent?.includes('Sign in')) {
+      throw new Error('login page not ready')
+    }
+  })
+  await capture(`${OUT}/LoginPage.png`)
+})
+
+test('SetupPage - token step', async () => {
+  vi.mocked(api.getAuthState).mockResolvedValue({
+    setup_required: true,
+    logged_in: false,
+    has_passkeys: false,
+    idle_timeout_seconds: 300,
+    expires_at: null,
+  })
+  const result = renderWithProviders(
+    <Routes>
+      <Route path="/setup" element={<SetupPage />} />
+    </Routes>,
+    { route: '/setup' }
+  )
+  cleanup = result.unmount
+  await waitFor(() => {
+    if (!result.container.textContent?.includes('First-time setup')) {
+      throw new Error('setup page not ready')
+    }
+  })
+  await capture(`${OUT}/SetupPage.png`)
 })
 
 test('Destinations - populated', async () => {
