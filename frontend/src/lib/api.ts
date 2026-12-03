@@ -7,6 +7,7 @@ import type {
   DestinationUsageResponse,
   HealthStatus,
   JobCommand,
+  KeepaliveOut,
   RenameDestinationResult,
   ResticUpdateCheck,
   RestoreInstructions,
@@ -147,5 +148,6 @@ export const login = (password: string, totp_code: string) =>
     method: 'POST',
     body: JSON.stringify({ password, totp_code }),
   })
+export const keepalive = () => request<KeepaliveOut>('/auth/keepalive', { method: 'POST' })
 export const logout = (all = false): Promise<void> =>
   requestVoid(`/auth/logout${all ? '?all=true' : ''}`, { method: 'POST' })

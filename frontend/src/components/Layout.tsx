@@ -1,8 +1,12 @@
 import { Menu } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Outlet } from 'react-router-dom'
 import billaLogo from '@/assets/billa.png'
+import { useSessionLock } from '@/lib/sessionLock'
+import type { AuthState } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import PrivacyCover from './PrivacyCover'
 import Sidebar from './Sidebar'
 
 const MOBILE_BREAKPOINT_PX = 768
@@ -38,6 +42,11 @@ function readStoredExpanded(): boolean {
 export default function Layout() {
   const [expanded, setExpanded] = useState(readStoredExpanded)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const queryClient = useQueryClient()
+  const authState = queryClient.getQueryData<AuthState>(['authState'])
+  const { coverVisible } = useSessionLock({
+    idleTimeoutSeconds: authState?.idle_timeout_seconds,
+  })
 
   function toggleExpanded() {
     setExpanded((v) => {
@@ -64,6 +73,7 @@ export default function Layout() {
 
   return (
     <div className="flex min-h-screen bg-background">
+      {coverVisible && <PrivacyCover />}
       {/* Mobile drawer backdrop */}
       {mobileOpen && (
         <div

@@ -263,6 +263,11 @@ export interface AuthSessionOut extends AuthState {
   tab_token: string
 }
 
+export interface KeepaliveOut {
+  expires_at: string
+  idle_timeout_seconds: number
+}
+
 export interface SetupBeginOut {
   totp_secret: string
   otpauth_uri: string

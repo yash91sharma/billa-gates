@@ -17,6 +17,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.auth import sessions as auth_sessions
 from app.core.logging import get_logger, log_call
 from app.db.database import engine
 from app.db.models import (
@@ -39,6 +40,15 @@ scheduler = AsyncIOScheduler(
 )
 
 _INTERVAL_RE = re.compile(r"^([1-9][0-9]*)(h|d|m)$")
+_SESSION_CLEANUP_JOB_ID = "bg_cleanup_sessions"
+
+
+async def _cleanup_expired_sessions_job() -> None:
+    """Periodic task that purges expired auth_session rows."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    removed = await auth_sessions.cleanup_expired_sessions(factory)
+    if removed:
+        logger.info("cleaned up %d expired auth session(s)", removed)
 
 
 @log_call
@@ -132,6 +142,13 @@ async def start_scheduler() -> None:
     # while APScheduler does its own async work.
     for job in jobs:
         _register_job(job)
+    sched: Any = scheduler
+    sched.add_job(
+        _cleanup_expired_sessions_job,
+        trigger=IntervalTrigger(minutes=15),
+        id=_SESSION_CLEANUP_JOB_ID,
+        replace_existing=True,
+    )
     logger.info("scheduler registered %d enabled jobs at startup", len(jobs))
 
     # ── 6. Start scheduler ────────────────────────────────────────────────────

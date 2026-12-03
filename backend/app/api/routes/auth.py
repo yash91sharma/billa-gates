@@ -44,6 +44,11 @@ class AuthSessionOut(AuthState):
     tab_token: str
 
 
+class KeepaliveOut(BaseModel):
+    expires_at: datetime
+    idle_timeout_seconds: int = IDLE_TIMEOUT_SECONDS
+
+
 class SetupBeginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -239,6 +244,23 @@ async def login(
         runtime.login_limit.success()
         logger.info("admin login succeeded")
         return await _issue_session(factory, response, bg_browser, has_keys=False)
+
+
+@router.post("/keepalive", response_model=KeepaliveOut)
+@log_call
+async def keepalive(
+    request: Request,
+    factory: SessionFactoryDep,
+    bg_browser: BrowserCookie = None,
+) -> KeepaliveOut:
+    """Extend the active tab session on real user input. Returns 401 when expired."""
+    tab_token = bearer_token(request.headers.get("authorization"))
+    if bg_browser is None or tab_token is None:
+        raise HTTPException(status_code=401, detail="Log in first")
+    expires = await sessions.touch_session(factory, bg_browser, tab_token)
+    if expires is None:
+        raise HTTPException(status_code=401, detail="Log in first")
+    return KeepaliveOut(expires_at=expires)
 
 
 @router.post("/logout", status_code=204)
