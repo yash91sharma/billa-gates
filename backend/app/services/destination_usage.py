@@ -60,13 +60,14 @@ CLAUDE.md requires (`backup_runner.check_destination_mount_file_exists`).
 import asyncio
 import os
 import shutil
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime
 from time import monotonic as _monotonic
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from app.core import fs
 from app.core.logging import get_logger, log_call
+from app.core.time import utcnow_naive
 
 logger = get_logger(__name__)
 
@@ -96,21 +97,21 @@ class Measurement:
     label: str
     path: str
     available: bool
-    unavailable_reason: Optional[str]
-    total_bytes: Optional[int]
-    used_bytes: Optional[int]
-    free_bytes: Optional[int]
-    reserved_bytes: Optional[int]
-    percent_used: Optional[float]
-    filesystem_id: Optional[str]
-    is_separate_mount: Optional[bool]
-    sentinel_present: Optional[bool]
-    shares_filesystem_with: Tuple[str, ...]
+    unavailable_reason: str | None
+    total_bytes: int | None
+    used_bytes: int | None
+    free_bytes: int | None
+    reserved_bytes: int | None
+    percent_used: float | None
+    filesystem_id: str | None
+    is_separate_mount: bool | None
+    sentinel_present: bool | None
+    shares_filesystem_with: tuple[str, ...]
     measured_at: datetime
 
 
 # Cache entry: (measurement, expiry_monotonic_seconds), keyed by label.
-_cache: Dict[str, Tuple[Measurement, float]] = {}
+_cache: dict[str, tuple[Measurement, float]] = {}
 
 
 def _clear_cache() -> None:
@@ -123,7 +124,7 @@ def _clear_cache() -> None:
 
 
 @log_call
-def invalidate(label: Optional[str] = None) -> None:
+def invalidate(label: str | None = None) -> None:
     """Forget the cached measurement for `label` (or all of them).
 
     Called from the `finally` of every run pipeline, which is the whole reason
@@ -136,11 +137,6 @@ def invalidate(label: Optional[str] = None) -> None:
         _clear_cache()
         return
     _cache.pop(label, None)
-
-
-def _utcnow() -> datetime:
-    """Naive UTC, matching app.db.models._utcnow and every other stamp."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _unavailable(label: str, path: str, reason: str) -> Measurement:
@@ -164,7 +160,7 @@ def _unavailable(label: str, path: str, reason: str) -> Measurement:
         is_separate_mount=None,
         sentinel_present=None,
         shares_filesystem_with=(),
-        measured_at=_utcnow(),
+        measured_at=utcnow_naive(),
     )
 
 
@@ -175,7 +171,7 @@ def build_destination_path(label: str) -> str:
     return os.path.join(DESTINATIONS_ROOT, label)
 
 
-def _device_id(path: str) -> Optional[str]:
+def _device_id(path: str) -> str | None:
     """`"<major>:<minor>"` of the device behind `path`, or None if unreadable.
 
     Opaque on purpose: it exists only so two rows can be compared for "same
@@ -188,7 +184,7 @@ def _device_id(path: str) -> Optional[str]:
     return f"{os.major(st_dev)}:{os.minor(st_dev)}"
 
 
-def _measure_label(label: str, sentinel_check: Optional[SentinelCheck]) -> Measurement:
+def _measure_label(label: str, sentinel_check: SentinelCheck | None) -> Measurement:
     """Read one destination's capacity. Blocking — always via `fs.run_probe`.
 
     All three syscalls for a row (`disk_usage`, `stat` for the device, and the
@@ -217,7 +213,7 @@ def _measure_label(label: str, sentinel_check: Optional[SentinelCheck]) -> Measu
         None if filesystem_id is None or root_id is None else filesystem_id != root_id
     )
 
-    sentinel_present: Optional[bool] = None
+    sentinel_present: bool | None = None
     if sentinel_check is not None:
         try:
             sentinel_present = bool(sentinel_check(label))
@@ -240,7 +236,7 @@ def _measure_label(label: str, sentinel_check: Optional[SentinelCheck]) -> Measu
         is_separate_mount=is_separate_mount,
         sentinel_present=sentinel_present,
         shares_filesystem_with=(),
-        measured_at=_utcnow(),
+        measured_at=utcnow_naive(),
     )
 
 
@@ -248,7 +244,7 @@ def _measure_label(label: str, sentinel_check: Optional[SentinelCheck]) -> Measu
 async def measure(
     label: str,
     *,
-    sentinel_check: Optional[SentinelCheck] = None,
+    sentinel_check: SentinelCheck | None = None,
     ttl_seconds: int = _DEFAULT_TTL_SECONDS,
     use_cache: bool = True,
 ) -> Measurement:
@@ -289,10 +285,10 @@ async def measure(
 async def list_usage(
     labels: Iterable[str],
     *,
-    sentinel_check: Optional[SentinelCheck] = None,
+    sentinel_check: SentinelCheck | None = None,
     ttl_seconds: int = _DEFAULT_TTL_SECONDS,
     use_cache: bool = True,
-) -> List[Measurement]:
+) -> list[Measurement]:
     """Measure every label concurrently, sorted by label.
 
     Gathered rather than awaited in sequence: four destinations behind an
@@ -305,7 +301,7 @@ async def list_usage(
     Unavailable rows have no device id and are never grouped with each other.
     """
     ordered = sorted(labels)
-    rows: List[Measurement] = list(
+    rows: list[Measurement] = list(
         await asyncio.gather(
             *(
                 measure(
@@ -319,7 +315,7 @@ async def list_usage(
         )
     )
 
-    by_device: Dict[str, List[str]] = {}
+    by_device: dict[str, list[str]] = {}
     for row in rows:
         if row.filesystem_id is not None:
             by_device.setdefault(row.filesystem_id, []).append(row.label)

@@ -157,3 +157,59 @@ async def test_send_all_delivers_sets_urgency_and_prunes_stale_410(engine):
     # Stale 410 row was automatically pruned; good row stays
     remaining = await list_subscriptions(factory)
     assert [r.label for r in remaining] == ["Good"]
+
+
+@pytest.mark.asyncio
+async def test_vapid_and_subscription_recover_from_concurrent_integrity_error(engine):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services.push import get_or_create_vapid, save_subscription
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    # First seed a VAPID row via another writer, then simulate a race where
+    # session.get returned None on first call and commit raised IntegrityError.
+    seeded = await get_or_create_vapid(factory, None)
+    real_get = AsyncSession.get
+    real_commit = AsyncSession.commit
+    first_get = {"done": False}
+    first_commit = {"done": False}
+
+    async def racing_get(self, entity, ident, *a, **kw):
+        if not first_get["done"]:
+            first_get["done"] = True
+            return None
+        return await real_get(self, entity, ident, *a, **kw)
+
+    async def racing_commit(self, *a, **kw):
+        if not first_commit["done"]:
+            first_commit["done"] = True
+            raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint"))
+        return await real_commit(self, *a, **kw)
+
+    with (
+        patch.object(AsyncSession, "get", racing_get),
+        patch.object(AsyncSession, "commit", racing_commit),
+    ):
+        recovered = await get_or_create_vapid(factory, None)
+    assert recovered.public_key == seeded.public_key
+
+    # Now verify save_subscription recovers from a concurrent duplicate insert
+    p256dh, auth = _gen_sub_keys()
+    endpoint = "https://fcm.googleapis.com/fcm/send/race-dev"
+    await save_subscription(factory, endpoint, p256dh, auth, "OldLabel", None)
+
+    first_sub_commit = {"done": False}
+
+    async def racing_sub_commit(self, *a, **kw):
+        if not first_sub_commit["done"]:
+            first_sub_commit["done"] = True
+            raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint"))
+        return await real_commit(self, *a, **kw)
+
+    with patch.object(AsyncSession, "commit", racing_sub_commit):
+        updated = await save_subscription(
+            factory, endpoint, p256dh, auth, "NewLabel", None
+        )
+    assert updated.label == "NewLabel"

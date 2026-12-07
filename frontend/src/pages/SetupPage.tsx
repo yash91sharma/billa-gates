@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate } from 'react-router-dom'
 import billaLogo from '@/assets/billa.png'
@@ -7,7 +7,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import * as api from '@/lib/api'
-import { setTabToken } from '@/lib/auth'
+import { applyAuthSession } from '@/lib/auth'
+import { queryKeys } from '@/lib/queryKeys'
 import type { SetupBeginOut } from '@/lib/types'
 
 export default function SetupPage() {
@@ -21,9 +22,10 @@ export default function SetupPage() {
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
+  const pendingRef = useRef(false)
 
   const { data: authState } = useQuery({
-    queryKey: ['authState'],
+    queryKey: queryKeys.authState,
     queryFn: api.getAuthState,
     retry: false,
   })
@@ -34,6 +36,8 @@ export default function SetupPage() {
 
   async function handleBegin(e: FormEvent) {
     e.preventDefault()
+    if (pendingRef.current) return
+    pendingRef.current = true
     setError(null)
     setPending(true)
     try {
@@ -42,12 +46,14 @@ export default function SetupPage() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not verify setup token.')
     } finally {
+      pendingRef.current = false
       setPending(false)
     }
   }
 
   async function handleFinish(e: FormEvent) {
     e.preventDefault()
+    if (pendingRef.current) return
     setError(null)
     if (password.length < 12) {
       setError('Password must be at least 12 characters.')
@@ -57,21 +63,16 @@ export default function SetupPage() {
       setError('Passwords do not match.')
       return
     }
+    pendingRef.current = true
     setPending(true)
     try {
       const result = await api.setupFinish(token.trim(), password, totpCode.trim())
-      setTabToken(result.tab_token)
-      queryClient.setQueryData(['authState'], {
-        setup_required: false,
-        logged_in: true,
-        has_passkeys: result.has_passkeys,
-        idle_timeout_seconds: result.idle_timeout_seconds,
-        expires_at: result.expires_at,
-      })
+      applyAuthSession(queryClient, result)
       navigate('/', { replace: true })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not finish setup.')
     } finally {
+      pendingRef.current = false
       setPending(false)
     }
   }

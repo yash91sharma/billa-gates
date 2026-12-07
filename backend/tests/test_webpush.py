@@ -114,6 +114,16 @@ def test_encrypt_payload_aes128gcm_round_trip_decryption():
     assert decrypted == plaintext + b"\x02"
 
 
+def test_encrypt_payload_rejects_oversized_plaintext():
+    _, p256dh, auth_b64 = _make_ua_keys()
+    # Record size is 4096 bytes: 1 delimiter byte + 16-byte GCM tag => max 4079B
+    body = encrypt_payload(b"x" * 4079, p256dh, auth_b64)
+    assert len(body) == 86 + 4096
+
+    with pytest.raises(WebPushError, match="too large"):
+        encrypt_payload(b"x" * 4080, p256dh, auth_b64)
+
+
 def test_validate_subscription_keys_rejects_bad_inputs():
     _, good_p256dh, good_auth = _make_ua_keys()
     validate_subscription_keys(good_p256dh, good_auth)

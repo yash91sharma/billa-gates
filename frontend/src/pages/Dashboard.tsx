@@ -6,18 +6,14 @@ import { Link } from 'react-router-dom'
 import EmptyState from '../components/EmptyState'
 import PageHeader from '../components/PageHeader'
 import RunStatusBadge from '../components/RunStatusBadge'
+import { StopRunDialog, type StopRunDialogProps } from '../components/StopRunDialog'
+import TableSkeleton from '../components/TableSkeleton'
 import TriggeredByIcon from '../components/TriggeredByIcon'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '../components/ui/dialog'
 import { Skeleton } from '../components/ui/skeleton'
+
+export { StopRunDialog, type StopRunDialogProps }
 import {
   Table,
   TableBody,
@@ -27,6 +23,8 @@ import {
   TableRow,
 } from '../components/ui/table'
 import * as api from '../lib/api'
+import { POLL_INTERVAL_MS, hasActiveRun } from '../lib/polling'
+import { queryKeys } from '../lib/queryKeys'
 import type { BackupRun, RunKind } from '../lib/types'
 
 const KIND_BADGE_BASE =
@@ -38,10 +36,6 @@ const KIND_CLASS: Record<RunKind, string> = {
   backup: `bg-info-subtle text-info-subtle-foreground ${KIND_BADGE_BASE}`,
   prune: `bg-warning-subtle text-warning-subtle-foreground ${KIND_BADGE_BASE}`,
   check: `bg-verify-subtle text-verify-subtle-foreground ${KIND_BADGE_BASE}`,
-}
-
-function shouldPoll(runs: BackupRun[]): boolean {
-  return runs.some((r) => r.status === 'running' || r.check_status === null)
 }
 
 function formatNextRun(nextRunTimeIso: string | null): string {
@@ -69,7 +63,7 @@ export default function Dashboard() {
     error: jobsError,
     isPending: jobsPending,
   } = useQuery({
-    queryKey: ['jobs'],
+    queryKey: queryKeys.jobs,
     queryFn: api.listJobs,
   })
 
@@ -79,7 +73,7 @@ export default function Dashboard() {
     if (!run) return
     try {
       await api.cancelRun(run.id)
-      await queryClient.invalidateQueries({ queryKey: ['recentRuns'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.recentRuns })
     } catch {
       // The polling refetch will reconcile; ignore (409 if already finished).
     }
@@ -90,16 +84,16 @@ export default function Dashboard() {
     error: runsError,
     isPending: runsPending,
   } = useQuery({
-    queryKey: ['recentRuns'],
+    queryKey: queryKeys.recentRuns,
     queryFn: () => api.getRecentRuns(10),
     // Poll at most once a minute while a run is live — anything faster
     // hammers the backend (and its request log) for the whole duration of
     // a multi-hour backup without telling the user anything new.
-    refetchInterval: (query) => (shouldPoll(query.state.data ?? []) ? 60_000 : false),
+    refetchInterval: (query) => (hasActiveRun(query.state.data ?? []) ? POLL_INTERVAL_MS : false),
   })
 
   const { data: health } = useQuery({
-    queryKey: ['health'],
+    queryKey: queryKeys.health,
     queryFn: api.getHealth,
   })
 
@@ -209,7 +203,7 @@ export default function Dashboard() {
         </CardHeader>
         <CardContent>
           {runsPending ? (
-            <RecentRunsSkeleton />
+            <TableSkeleton columns={8} headWidthClass="w-14" cellMaxWidthClass="max-w-24" />
           ) : (runs ?? []).length === 0 ? (
             <EmptyState
               icon={History}
@@ -326,75 +320,5 @@ function MetricCard({ icon: Icon, label, value }: MetricCardProps) {
         </div>
       </CardContent>
     </Card>
-  )
-}
-
-export interface StopRunDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onConfirm: () => void
-}
-
-/**
- * Confirmation for cancelling a live run.
- *
- * This was a `window.confirm()`, which renders in the browser's own chrome,
- * cannot say anything in more than one flat line, and looks like the page has
- * been taken over by something else at the moment the user is deciding whether
- * to interrupt a backup.
- */
-export function StopRunDialog({ open, onOpenChange, onConfirm }: StopRunDialogProps) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Cancel this running backup?</DialogTitle>
-          <DialogDescription>
-            Data already uploaded is kept in the repository and reused by the next run, so nothing
-            transferred so far is wasted. No snapshot is written for the cancelled run, and the
-            schedule is unaffected.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" size="lg" onClick={() => onOpenChange(false)}>
-            Keep running
-          </Button>
-          <Button
-            size="lg"
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            onClick={onConfirm}
-          >
-            Stop backup
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function RecentRunsSkeleton() {
-  return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {Array.from({ length: 8 }).map((_, i) => (
-            <TableHead key={i}>
-              <Skeleton className="h-3 w-14" />
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {Array.from({ length: 3 }).map((_, row) => (
-          <TableRow key={row}>
-            {Array.from({ length: 8 }).map((_, col) => (
-              <TableCell key={col}>
-                <Skeleton className="h-4 w-full max-w-24" />
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
   )
 }

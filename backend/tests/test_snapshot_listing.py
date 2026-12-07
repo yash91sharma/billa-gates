@@ -549,3 +549,40 @@ async def test_failed_calls_are_not_cached():
 
     assert call_count["n"] == 2
     assert len(result) == 2
+
+
+async def test_invalidate_clears_single_repo_without_dropping_others():
+    call_order: list[str] = []
+
+    async def fake_exec(*args, **kwargs):
+        repo = kwargs.get("env", {}).get("RESTIC_REPOSITORY")
+        call_order.append(repo)
+        return _make_process(0, stdout=_RESTIC_SNAPSHOTS_JSON)
+
+    with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
+        await list_snapshots("/destinations/A", PASSWORD, ttl_seconds=60)
+        await list_snapshots("/destinations/B", PASSWORD, ttl_seconds=60)
+        snapshot_listing.invalidate("/destinations/A")
+        await list_snapshots("/destinations/A", PASSWORD, ttl_seconds=60)
+        await list_snapshots("/destinations/B", PASSWORD, ttl_seconds=60)
+
+    assert call_order == ["/destinations/A", "/destinations/B", "/destinations/A"]
+
+
+async def test_list_snapshots_raises_on_non_dict_element_in_array():
+    proc = _make_process(0, stdout='["not-a-dict"]')
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with pytest.raises(SnapshotListingError, match="non-object"):
+            await list_snapshots(REPO, PASSWORD, use_cache=False)
+
+
+async def test_list_snapshots_returns_defensive_copies_from_cache():
+    proc = _make_process(0, stdout=_RESTIC_SNAPSHOTS_JSON)
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        first = await list_snapshots(REPO, PASSWORD, ttl_seconds=60)
+        first[0]["hostname"] = "mutated"
+        first.clear()
+        second = await list_snapshots(REPO, PASSWORD, ttl_seconds=60)
+
+    assert len(second) == 2
+    assert second[0]["hostname"] == "billa-gates"

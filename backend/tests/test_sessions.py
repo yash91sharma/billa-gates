@@ -72,6 +72,38 @@ async def test_split_token_hashes_stored_and_idle_and_lifetime_caps(engine):
 
 
 @pytest.mark.asyncio
+async def test_sessions_convert_non_utc_aware_now_to_utc(engine):
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    browser = sessions.new_browser_token()
+    ist = timezone(timedelta(hours=5, minutes=30))
+    t0_utc = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    t0_ist = t0_utc.astimezone(ist)
+
+    tab_token, expires = await sessions.create_session(factory, browser, now=t0_ist)
+    assert expires == t0_utc + sessions.MAX_IDLE
+
+    # Same instant in UTC is valid
+    row = await sessions.get_valid_session(
+        factory, browser, tab_token, now=t0_utc + timedelta(minutes=2)
+    )
+    assert row is not None
+    assert row.created_at == datetime(2026, 6, 1, 12, 0, 0)
+
+    # Touch with another non-UTC offset extends in UTC
+    pdt = timezone(timedelta(hours=-7))
+    t1_utc = t0_utc + timedelta(minutes=2)
+    new_exp = await sessions.touch_session(
+        factory, browser, tab_token, now=t1_utc.astimezone(pdt)
+    )
+    assert new_exp == t1_utc + sessions.MAX_IDLE
+
+    # Cleanup using non-UTC aware timestamp after expiry removes it
+    after_exp_ist = (t1_utc + sessions.MAX_IDLE + timedelta(seconds=1)).astimezone(ist)
+    removed = await sessions.cleanup_expired_sessions(factory, now=after_exp_ist)
+    assert removed == 1
+
+
+@pytest.mark.asyncio
 async def test_keepalive_and_decoupled_get_vs_write_renewal(
     anon_client, auth_runtime, engine
 ):

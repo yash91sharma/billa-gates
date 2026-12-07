@@ -577,3 +577,73 @@ async def test_terminate_then_kill_falls_through_to_sigkill_after_grace():
 def test_restic_process_owns_the_registration_helper():
     """`_tracked` moved here with the spawn it guards; nothing else needs it."""
     assert hasattr(restic_process, "_tracked")
+
+
+async def test_terminate_then_kill_tolerates_process_lookup_error():
+    """A process that exited between timeout/cancel and signal delivery raises
+    ProcessLookupError — that must be treated as already exited, not a crash."""
+    proc = AsyncMock()
+    proc.terminate = MagicMock(side_effect=ProcessLookupError)
+    proc.kill = MagicMock()
+    proc.wait = AsyncMock(return_value=0)
+
+    await _terminate_then_kill(proc, grace_seconds=1.0)
+    proc.terminate.assert_called_once()
+    proc.kill.assert_not_called()
+
+    proc2 = AsyncMock()
+    proc2.terminate = MagicMock()
+    proc2.kill = MagicMock(side_effect=ProcessLookupError)
+    proc2.wait = AsyncMock(return_value=0)
+
+    with patch("asyncio.wait_for", side_effect=_always_timeout):
+        await _terminate_then_kill(proc2, grace_seconds=0.01)
+    proc2.terminate.assert_called_once()
+    proc2.kill.assert_called_once()
+
+
+async def test_run_restic_terminates_live_process_when_consumer_raises():
+    """If the output consumer fails while restic is still running, the child
+    must be terminated rather than leaked as an orphan holding repo locks."""
+    proc = _hanging_process()
+
+    async def exploding_consumer(_proc: Any) -> None:
+        raise OSError("broken pipe")
+
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        outcome = await run_restic(
+            ["restic", "backup"],
+            env_overrides={},
+            timeout_seconds=60,
+            consume=exploding_consumer,
+        )
+
+    assert isinstance(outcome.error, OSError)
+    proc.terminate.assert_called_once()
+
+
+async def test_run_restic_terminates_live_process_on_task_cancellation():
+    """Cancelling the task awaiting run_restic must still terminate the child
+    subprocess before propagating CancelledError."""
+    proc = _hanging_process()
+    started = asyncio.Event()
+
+    async def blocking_consumer(_proc: Any) -> None:
+        started.set()
+        await asyncio.Future()
+
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        task = asyncio.create_task(
+            run_restic(
+                ["restic", "backup"],
+                env_overrides={},
+                timeout_seconds=60,
+                consume=blocking_consumer,
+            )
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    proc.terminate.assert_called_once()

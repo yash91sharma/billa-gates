@@ -1,7 +1,10 @@
-import { screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { TooltipProvider } from '../components/ui/tooltip'
 import * as api from '../lib/api'
-import type { AppSettings, RenameDestinationResult, ResticUpdateCheck } from '../lib/types'
+import type { AppSettings, ResticUpdateCheck } from '../lib/types'
 import { renderWithProviders } from '../test/utils'
 import Settings from './Settings'
 
@@ -515,6 +518,74 @@ describe('Settings', () => {
       await waitFor(() =>
         expect(screen.getByText(/not detected|not installed|not found/i)).toBeInTheDocument()
       )
+    })
+  })
+
+  describe('cache synchronization and dirty form safety', () => {
+    it('does not clobber unsaved edits on background refetch and updates cache on save', async () => {
+      const user = userEvent.setup()
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      vi.mocked(api.getSettings).mockResolvedValue(makeSettings({ default_job_timeout_hours: 24 }))
+      vi.mocked(api.updateSettings).mockResolvedValue(
+        makeSettings({ default_job_timeout_hours: 36 })
+      )
+
+      render(
+        <MemoryRouter>
+          <QueryClientProvider client={qc}>
+            <TooltipProvider>
+              <Settings />
+            </TooltipProvider>
+          </QueryClientProvider>
+        </MemoryRouter>
+      )
+
+      const timeoutInput = (await screen.findByLabelText(
+        /timeout|default.*timeout/i
+      )) as HTMLInputElement
+      expect(timeoutInput.value).toBe('24')
+
+      // User edits timeout to 36
+      fireEvent.change(timeoutInput, { target: { value: '36' } })
+      expect(timeoutInput.value).toBe('36')
+
+      // Background refetch returns stale server value 24 — must NOT overwrite unsaved 36
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['settings'] })
+      })
+      expect(timeoutInput.value).toBe('36')
+
+      // Saving writes updated settings into the ['settings'] cache
+      await user.click(screen.getByRole('button', { name: /save/i }))
+      await waitFor(() =>
+        expect(qc.getQueryData<AppSettings>(['settings'])?.default_job_timeout_hours).toBe(36)
+      )
+    })
+
+    it('invalidates jobs and destinationUsage caches after renaming a destination', async () => {
+      const user = userEvent.setup()
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const invalidateSpy = vi.spyOn(qc, 'invalidateQueries')
+
+      render(
+        <MemoryRouter>
+          <QueryClientProvider client={qc}>
+            <TooltipProvider>
+              <Settings />
+            </TooltipProvider>
+          </QueryClientProvider>
+        </MemoryRouter>
+      )
+
+      await waitFor(() => screen.getByLabelText('Current label'))
+      await user.selectOptions(screen.getByLabelText('Current label'), 'main')
+      await user.type(screen.getByLabelText('New label'), 'primary')
+      await user.click(screen.getByRole('button', { name: /rename/i }))
+
+      await waitFor(() => expect(api.renameDestination).toHaveBeenCalledWith('main', 'primary'))
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['jobs'] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['destinationUsage'] })
+      expect(qc.getQueryData(['mounts', 'destinations'])).toEqual(['main', 'backup'])
     })
   })
 })

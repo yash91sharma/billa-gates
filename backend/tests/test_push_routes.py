@@ -78,3 +78,32 @@ async def test_push_state_subscribe_test_and_delete(client):
     assert (
         await client.delete(f"/api/push/subscriptions/{sub['id']}")
     ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_add_subscription_offloads_endpoint_validation_to_thread(client):
+    import asyncio
+
+    calls: list[str] = []
+    real_to_thread = asyncio.to_thread
+
+    async def spy_to_thread(func, /, *args, **kwargs):
+        calls.append(getattr(func, "__name__", repr(func)))
+        return await real_to_thread(func, *args, **kwargs)
+
+    p256dh, auth = _gen_sub_keys()
+    fake_settings = Settings(_env_file=None, bg_push_test_url="http://127.0.0.1:9999")
+    with (
+        patch("app.core.config.settings", fake_settings),
+        patch("app.api.routes.push.asyncio.to_thread", side_effect=spy_to_thread),
+    ):
+        resp = await client.post(
+            "/api/push/subscriptions",
+            json={
+                "endpoint": "http://127.0.0.1:9999/push/thread-test",
+                "keys": {"p256dh": p256dh, "auth": auth},
+                "label": "Desktop",
+            },
+        )
+    assert resp.status_code == 201
+    assert "is_valid_push_endpoint" in calls

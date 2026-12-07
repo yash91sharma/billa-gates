@@ -5,9 +5,12 @@ import type {
   AuthState,
   BackupJob,
   BackupRun,
+  CheckMode,
   DestinationUsageResponse,
   HealthStatus,
   JobCommand,
+  JobCreatePayload,
+  JobUpdatePayload,
   KeepaliveOut,
   PasskeyItem,
   PasskeyLoginOptions,
@@ -19,15 +22,35 @@ import type {
   RenameDestinationResult,
   ResticUpdateCheck,
   RestoreInstructions,
+  SettingsUpdatePayload,
   SetupBeginOut,
   Snapshot,
   UnlockResult,
 } from './types'
 import { getTabToken, notifyUnauthorized } from './auth'
+import { ApiError, getErrorStatus, isApiError } from './utils'
+
+export { ApiError, getErrorStatus, isApiError }
 
 const BASE = '/api'
 
 const AUTH_NO_REDIRECT_PREFIXES = ['/auth/login', '/auth/setup/', '/auth/passkey/']
+
+function extractErrorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail?: unknown }).detail
+    if (typeof detail === 'string') return detail
+    if (
+      detail &&
+      typeof detail === 'object' &&
+      'message' in detail &&
+      typeof (detail as { message?: unknown }).message === 'string'
+    ) {
+      return (detail as { message: string }).message
+    }
+  }
+  return fallback
+}
 
 function shouldTriggerUnauthorized(path: string): boolean {
   return !AUTH_NO_REDIRECT_PREFIXES.some((prefix) => path.startsWith(prefix))
@@ -51,10 +74,7 @@ async function rawRequest(path: string, options?: RequestInit): Promise<Response
       notifyUnauthorized()
     }
     const err = await resp.json().catch(() => ({ detail: resp.statusText }))
-    throw Object.assign(new Error(err.detail ?? resp.statusText), {
-      status: resp.status,
-      data: err,
-    })
+    throw new ApiError(extractErrorMessage(err, resp.statusText), resp.status, err)
   }
   return resp
 }
@@ -71,9 +91,9 @@ async function requestVoid(path: string, options?: RequestInit): Promise<void> {
 // ── Jobs ──────────────────────────────────────────────────────────────────────
 export const listJobs = () => request<BackupJob[]>('/jobs')
 export const getJob = (id: string) => request<BackupJob>(`/jobs/${id}`)
-export const createJob = (data: unknown) =>
+export const createJob = (data: JobCreatePayload) =>
   request<BackupJob>('/jobs', { method: 'POST', body: JSON.stringify(data) })
-export const updateJob = (id: string, data: unknown) =>
+export const updateJob = (id: string, data: JobUpdatePayload) =>
   request<BackupJob>(`/jobs/${id}`, { method: 'PUT', body: JSON.stringify(data) })
 // DELETE returns 204 with no body, so it can't go through request<T>()'s
 // json parse — but non-ok responses (409 = run in progress) must still reject
@@ -89,7 +109,7 @@ export const triggerPrune = (id: string) =>
 export const triggerCheck = (
   id: string,
   data: {
-    check_mode: string
+    check_mode: CheckMode
     check_subset_percent?: number | null
     timeout_hours?: number | null
   }
@@ -132,7 +152,7 @@ export const renameDestination = (old_label: string, new_label: string) =>
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 export const getSettings = () => request<AppSettings>('/settings')
-export const updateSettings = (data: unknown) =>
+export const updateSettings = (data: SettingsUpdatePayload) =>
   request<AppSettings>('/settings', { method: 'PUT', body: JSON.stringify(data) })
 export const checkResticUpdate = () => request<ResticUpdateCheck>('/settings/restic-update-check')
 export const getHealth = () => request<HealthStatus>('/health')

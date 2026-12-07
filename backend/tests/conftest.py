@@ -96,13 +96,24 @@ def _reset_backup_runner_concurrency_state():
     active_jobs is a plain set but can leak from tests that simulate an
     in-flight run without unwinding the state.
     """
-    from app.services import backup_runner
+    from app.services import (
+        backup_runner,
+        destination_usage,
+        process_registry,
+        snapshot_listing,
+    )
 
-    backup_runner.job_locks.clear()
-    backup_runner.active_jobs.clear()
+    def _clear() -> None:
+        backup_runner.job_locks.clear()
+        backup_runner.active_jobs.clear()
+        process_registry._processes.clear()
+        process_registry._canceled.clear()
+        snapshot_listing._cache.clear()
+        destination_usage._cache.clear()
+
+    _clear()
     yield
-    backup_runner.job_locks.clear()
-    backup_runner.active_jobs.clear()
+    _clear()
 
 
 @pytest_asyncio.fixture

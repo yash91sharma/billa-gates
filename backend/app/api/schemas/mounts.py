@@ -1,11 +1,8 @@
 """Pydantic schemas for mount-related endpoints."""
 
-from typing import Any, Dict, List, Optional
-
 from pydantic import BaseModel, field_validator, model_validator
 
-from app.api.schemas.base import UTCDateTime
-from app.api.schemas.jobs import _validate_label
+from app.api.schemas.base import UTCDateTime, validate_label
 
 
 class RenameDestinationRequest(BaseModel):
@@ -19,7 +16,7 @@ class RenameDestinationRequest(BaseModel):
     def validate_new_label(cls, v: str) -> str:
         # new_label becomes destination_label on every affected job, which is
         # concatenated into the repo path — same traversal rules as job labels.
-        return _validate_label(v, "new_label")
+        return validate_label(v, "new_label")
 
     @model_validator(mode="after")
     def labels_must_differ(self) -> "RenameDestinationRequest":
@@ -28,11 +25,17 @@ class RenameDestinationRequest(BaseModel):
         return self
 
 
+class AffectedJob(BaseModel):
+    """Job updated by a destination rename."""
+
+    id: str
+    name: str
+
+
 class RenameDestinationResult(BaseModel):
     """Response returned after a successful destination rename."""
 
-    # Each entry has "id" and "name" keys for the affected job.
-    affected_jobs: List[Dict[str, Any]]
+    affected_jobs: list[AffectedJob]
 
 
 class DestinationUsage(BaseModel):
@@ -52,20 +55,20 @@ class DestinationUsage(BaseModel):
     label: str
     path: str
     available: bool
-    unavailable_reason: Optional[str] = None
-    total_bytes: Optional[int] = None
-    used_bytes: Optional[int] = None
-    free_bytes: Optional[int] = None
-    reserved_bytes: Optional[int] = None
-    percent_used: Optional[float] = None
+    unavailable_reason: str | None = None
+    total_bytes: int | None = None
+    used_bytes: int | None = None
+    free_bytes: int | None = None
+    reserved_bytes: int | None = None
+    percent_used: float | None = None
     # Opaque device identity, exposed only so the UI can spot two labels that
     # are folders on one drive and refuse to add their capacities together.
-    filesystem_id: Optional[str] = None
-    is_separate_mount: Optional[bool] = None
-    shares_filesystem_with: List[str] = []
-    sentinel_present: Optional[bool] = None
+    filesystem_id: str | None = None
+    is_separate_mount: bool | None = None
+    shares_filesystem_with: list[str] = []
+    sentinel_present: bool | None = None
     job_count: int = 0
-    job_names: List[str] = []
+    job_names: list[str] = []
     measured_at: UTCDateTime
 
 
@@ -78,4 +81,4 @@ class DestinationUsageResponse(BaseModel):
     """
 
     measured_at: UTCDateTime
-    destinations: List[DestinationUsage]
+    destinations: list[DestinationUsage]

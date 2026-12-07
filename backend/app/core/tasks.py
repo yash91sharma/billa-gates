@@ -14,7 +14,8 @@ module-level set until the task completes.
 """
 
 import asyncio
-from typing import Any, Coroutine, Set
+from collections.abc import Coroutine
+from typing import Any
 
 from app.core.logging import get_logger, log_call
 
@@ -22,11 +23,11 @@ logger = get_logger(__name__)
 
 # Strong references to every in-flight background task. Tasks remove
 # themselves on completion via _on_task_done, so the set stays bounded.
-_background_tasks: Set["asyncio.Task[Any]"] = set()
+_background_tasks: set[asyncio.Task[Any]] = set()
 
 
 @log_call
-def _on_task_done(task: "asyncio.Task[Any]") -> None:
+def _on_task_done(task: asyncio.Task[Any]) -> None:
     """Drop the strong reference and surface any unhandled exception.
 
     Retrieving the exception here logs a pipeline crash the moment it
@@ -42,9 +43,9 @@ def _on_task_done(task: "asyncio.Task[Any]") -> None:
 
 
 @log_call
-def create_tracked_task(coro: Coroutine[Any, Any, Any]) -> "asyncio.Task[Any]":
+def create_tracked_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     """Spawn a background task that cannot be garbage-collected mid-run."""
-    task: "asyncio.Task[Any]" = asyncio.create_task(coro)
+    task: asyncio.Task[Any] = asyncio.create_task(coro)
     _background_tasks.add(task)
     task.add_done_callback(_on_task_done)
     return task

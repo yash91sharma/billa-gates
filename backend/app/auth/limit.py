@@ -5,7 +5,9 @@ import threading
 from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+
+from app.core.time import utcnow_aware
 
 MAX_FAILURES = 5
 BLOCK_TIME = timedelta(minutes=15)
@@ -13,14 +15,10 @@ PASSKEY_BEGIN_MAX_CALLS = 15
 PASSKEY_BEGIN_WINDOW = timedelta(minutes=1)
 
 
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 class LoginLimit:
     """Block setup/login for 15 minutes after 5 failed attempts; serialize checks."""
 
-    def __init__(self, now_fn: Callable[[], datetime] = _utcnow) -> None:
+    def __init__(self, now_fn: Callable[[], datetime] = utcnow_aware) -> None:
         self._now = now_fn
         self._lock = threading.Lock()
         self._attempt_lock = threading.Lock()
@@ -52,9 +50,13 @@ class LoginLimit:
     def failure(self) -> None:
         """Record a failed attempt; the fifth starts the 15-minute block."""
         with self._lock:
+            now = self._now()
+            if self._blocked_until is not None and now >= self._blocked_until:
+                self._failures = 0
+                self._blocked_until = None
             self._failures += 1
             if self._failures >= MAX_FAILURES:
-                self._blocked_until = self._now() + BLOCK_TIME
+                self._blocked_until = now + BLOCK_TIME
 
     def success(self) -> None:
         """Reset failure count and clear any active block."""
@@ -70,7 +72,7 @@ class WindowLimit:
         self,
         max_calls: int = PASSKEY_BEGIN_MAX_CALLS,
         window: timedelta = PASSKEY_BEGIN_WINDOW,
-        now_fn: Callable[[], datetime] = _utcnow,
+        now_fn: Callable[[], datetime] = utcnow_aware,
     ) -> None:
         self._now = now_fn
         self._lock = threading.Lock()

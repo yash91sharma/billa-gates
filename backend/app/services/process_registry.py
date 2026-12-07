@@ -14,14 +14,13 @@ intent on its next poll and short-circuits.
 
 import asyncio
 import uuid
-from typing import Dict, Optional, Set
 
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 
-async def _terminate_then_kill(
+async def terminate_process(
     proc: asyncio.subprocess.Process, grace_seconds: float = 10.0
 ) -> None:
     """SIGTERM the process, give it a grace window to clean up, SIGKILL only
@@ -33,19 +32,28 @@ async def _terminate_then_kill(
     of dependency makes the registry self-contained and lets restic.py import
     from us instead, avoiding a circular import.
     """
-    proc.terminate()
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        await proc.wait()
+        return
     try:
         await asyncio.wait_for(proc.wait(), timeout=grace_seconds)
     except asyncio.TimeoutError:
-        proc.kill()
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
         await proc.wait()
 
 
-# Module-level state. Reset between tests in conftest is not currently wired
-# (the cancel tests reset these dicts themselves) — if more tests touch the
-# registry, consider adding an autouse fixture that clears them.
-_processes: Dict[uuid.UUID, asyncio.subprocess.Process] = {}
-_canceled: Set[uuid.UUID] = set()
+# Preserved alias for internal callers and existing tests.
+_terminate_then_kill = terminate_process
+
+
+# Module-level state (cleared between tests via conftest autouse fixture).
+_processes: dict[uuid.UUID, asyncio.subprocess.Process] = {}
+_canceled: set[uuid.UUID] = set()
 
 
 def register(run_id: uuid.UUID, proc: asyncio.subprocess.Process) -> None:
@@ -58,7 +66,7 @@ def unregister(run_id: uuid.UUID) -> None:
     _processes.pop(run_id, None)
 
 
-def get(run_id: uuid.UUID) -> Optional[asyncio.subprocess.Process]:
+def get(run_id: uuid.UUID) -> asyncio.subprocess.Process | None:
     return _processes.get(run_id)
 
 
@@ -89,4 +97,4 @@ async def terminate(run_id: uuid.UUID) -> None:
         logger.info(f"terminate run_id={run_id} no_process_registered")
         return
     logger.info(f"terminate run_id={run_id} sending_sigterm")
-    await _terminate_then_kill(proc)
+    await terminate_process(proc)

@@ -1,7 +1,6 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
-from typing import List, Optional
 
 from sqlalchemy import (
     JSON,
@@ -9,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -17,17 +17,10 @@ from sqlalchemy import (
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from app.core.time import utcnow_naive
 
-def _utcnow() -> datetime:
-    """Naive UTC datetime for SQLAlchemy column defaults.
-
-    Returned as a naive datetime (no tzinfo) because the existing schema uses
-    ``DateTime`` without ``timezone=True``; storing tz-aware values there would
-    silently drop the tz on read.  Wrapping ``datetime.now(timezone.utc)`` keeps
-    us off the deprecated ``datetime.utcnow()`` API while preserving wire
-    compatibility.
-    """
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+# Kept as an internal alias for backwards-compatible imports.
+_utcnow = utcnow_naive
 
 
 class Base(DeclarativeBase):
@@ -135,50 +128,42 @@ class BackupJob(Base):
     schedule_value: Mapped[str] = mapped_column(String, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
-    retain_keep_last: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retain_keep_hourly: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retain_keep_daily: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retain_keep_weekly: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retain_keep_monthly: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retain_keep_yearly: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retain_keep_within: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    retain_keep_within_hourly: Mapped[Optional[str]] = mapped_column(
+    retain_keep_last: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retain_keep_hourly: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retain_keep_daily: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retain_keep_weekly: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retain_keep_monthly: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retain_keep_yearly: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retain_keep_within: Mapped[str | None] = mapped_column(String, nullable=True)
+    retain_keep_within_hourly: Mapped[str | None] = mapped_column(String, nullable=True)
+    retain_keep_within_daily: Mapped[str | None] = mapped_column(String, nullable=True)
+    retain_keep_within_weekly: Mapped[str | None] = mapped_column(String, nullable=True)
+    retain_keep_within_monthly: Mapped[str | None] = mapped_column(
         String, nullable=True
     )
-    retain_keep_within_daily: Mapped[Optional[str]] = mapped_column(
-        String, nullable=True
-    )
-    retain_keep_within_weekly: Mapped[Optional[str]] = mapped_column(
-        String, nullable=True
-    )
-    retain_keep_within_monthly: Mapped[Optional[str]] = mapped_column(
-        String, nullable=True
-    )
-    retain_keep_within_yearly: Mapped[Optional[str]] = mapped_column(
-        String, nullable=True
-    )
+    retain_keep_within_yearly: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    exclude_patterns: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
+    exclude_patterns: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     exclude_caches: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    exclude_if_present: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
+    exclude_if_present: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     one_file_system: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
     no_scan: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    tags: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
-    compression: Mapped[Optional[CompressionMode]] = mapped_column(
+    tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    compression: Mapped[CompressionMode | None] = mapped_column(
         SAEnum(CompressionMode), nullable=True
     )
-    pack_size: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    read_concurrency: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    timeout_hours: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    pack_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    read_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    timeout_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     check_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    check_mode: Mapped[Optional[CheckMode]] = mapped_column(
+    check_mode: Mapped[CheckMode | None] = mapped_column(
         SAEnum(CheckMode), nullable=True
     )
-    check_subset_percent: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    check_timeout_hours: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    check_subset_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    check_timeout_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow
@@ -187,13 +172,18 @@ class BackupJob(Base):
         DateTime, nullable=False, default=_utcnow, onupdate=_utcnow
     )
 
-    runs: Mapped[List["BackupRun"]] = relationship(
+    runs: Mapped[list["BackupRun"]] = relationship(
         "BackupRun", back_populates="job", cascade="all, delete-orphan"
     )
 
 
 class BackupRun(Base):
     __tablename__ = "backup_runs"
+    __table_args__ = (
+        Index("ix_backup_runs_job_id_started_at", "job_id", "started_at"),
+        Index("ix_backup_runs_started_at", "started_at"),
+        Index("ix_backup_runs_status", "status"),
+    )
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
@@ -209,36 +199,32 @@ class BackupRun(Base):
         SAEnum(RunKind), nullable=False, default=RunKind.backup
     )
     status: Mapped[RunStatus] = mapped_column(SAEnum(RunStatus), nullable=False)
-    reason: Mapped[Optional[RunReason]] = mapped_column(
-        SAEnum(RunReason), nullable=True
-    )
+    reason: Mapped[RunReason | None] = mapped_column(SAEnum(RunReason), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    duration_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    snapshot_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    files_new: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    files_changed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    files_unmodified: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    dirs_new: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    dirs_changed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    dirs_unmodified: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    data_added_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
-    data_added_packed_bytes: Mapped[Optional[int]] = mapped_column(
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    snapshot_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    files_new: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    files_changed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    files_unmodified: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dirs_new: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dirs_changed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dirs_unmodified: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    data_added_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    data_added_packed_bytes: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True
     )
-    total_bytes_processed: Mapped[Optional[int]] = mapped_column(
-        BigInteger, nullable=True
-    )
-    backup_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    error_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    prune_status: Mapped[Optional[PruneStatus]] = mapped_column(
+    total_bytes_processed: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    backup_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prune_status: Mapped[PruneStatus | None] = mapped_column(
         SAEnum(PruneStatus), nullable=True
     )
-    prune_error_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    check_status: Mapped[Optional[CheckStatus]] = mapped_column(
+    prune_error_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    check_status: Mapped[CheckStatus | None] = mapped_column(
         SAEnum(CheckStatus), nullable=True
     )
-    check_error_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    check_error_output: Mapped[str | None] = mapped_column(Text, nullable=True)
     triggered_by: Mapped[TriggeredBy] = mapped_column(
         SAEnum(TriggeredBy), nullable=False
     )
@@ -263,7 +249,7 @@ class AppSettings(Base):
     notify_on_verification: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
     )
-    restic_version: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    restic_version: Mapped[str | None] = mapped_column(String, nullable=True)
     default_job_timeout_hours: Mapped[int] = mapped_column(
         Integer, nullable=False, default=24
     )
@@ -291,7 +277,7 @@ class Admin(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=ADMIN_ID)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     totp_secret: Mapped[str] = mapped_column(String(512), nullable=False)
-    last_totp_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_totp_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
     passkey_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow
@@ -302,6 +288,7 @@ class AuthSession(Base):
     """Per-tab split-token session bound to an HttpOnly browser cookie."""
 
     __tablename__ = "auth_session"
+    __table_args__ = (Index("ix_auth_session_expires_at", "expires_at"),)
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     browser_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -314,6 +301,7 @@ class Passkey(Base):
     """Registered WebAuthn / FIDO2 credential for 1-tap passkey login."""
 
     __tablename__ = "passkey"
+    __table_args__ = (Index("ix_passkey_rp_id", "rp_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     credential_id: Mapped[str] = mapped_column(
@@ -322,13 +310,13 @@ class Passkey(Base):
     public_key: Mapped[str] = mapped_column(String(2048), nullable=False)
     sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rp_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    transports: Mapped[List[str]] = mapped_column(JSON, nullable=False, default=list)
+    transports: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     backed_up: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     label: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow
     )
-    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class VapidConfig(Base):

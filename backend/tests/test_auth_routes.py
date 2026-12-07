@@ -200,3 +200,40 @@ async def test_totp_secret_encrypted_at_rest_and_resealed(
         )
     assert login_resp.status_code == 200
     assert login_resp.json()["logged_in"] is True
+
+
+@pytest.mark.asyncio
+async def test_auth_routes_offload_argon2_to_thread(anon_client, auth_runtime):
+    import asyncio
+    import time
+
+    calls: list[str] = []
+    real_to_thread = asyncio.to_thread
+
+    async def spy_to_thread(func, /, *args, **kwargs):
+        calls.append(getattr(func, "__name__", repr(func)))
+        return await real_to_thread(func, *args, **kwargs)
+
+    token = auth_runtime.setup_token.value
+    begin = await anon_client.post("/api/auth/setup/begin", json={"token": token})
+    totp_secret = begin.json()["totp_secret"]
+    totp = TOTP(totp_secret)
+
+    with patch("app.api.routes.auth.asyncio.to_thread", side_effect=spy_to_thread):
+        finish = await anon_client.post(
+            "/api/auth/setup/finish",
+            json={
+                "token": token,
+                "password": "my-super-secure-password",
+                "totp_code": totp.at(int(time.time()) - 30),
+            },
+        )
+        assert finish.status_code == 200
+        assert "hash_password" in calls
+
+        login_resp = await anon_client.post(
+            "/api/auth/login",
+            json={"password": "my-super-secure-password", "totp_code": totp.now()},
+        )
+        assert login_resp.status_code == 200
+        assert "verify_password" in calls

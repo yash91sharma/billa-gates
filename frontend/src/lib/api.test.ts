@@ -84,10 +84,11 @@ describe('request shapes', () => {
     { name: 'getJob', call: () => api.getJob('job-1'), path: '/api/jobs/job-1' },
     {
       name: 'createJob',
-      call: () => api.createJob({ name: 'Photos' }),
+      call: () =>
+        api.createJob({ name: 'Photos', source_label: 'photos', destination_label: 'main' }),
       path: '/api/jobs',
       method: 'POST',
-      body: { name: 'Photos' },
+      body: { name: 'Photos', source_label: 'photos', destination_label: 'main' },
     },
     {
       name: 'updateJob',
@@ -339,7 +340,9 @@ describe('error contract', () => {
       json: () => Promise.resolve({ detail: 'name: must be a safe path component' }),
     })
 
-    await expect(api.createJob({ name: '../etc' })).rejects.toMatchObject({
+    await expect(
+      api.createJob({ name: '../etc', source_label: 'docs', destination_label: 'main' })
+    ).rejects.toMatchObject({
       status: 422,
       data: { detail: 'name: must be a safe path component' },
     })
@@ -447,5 +450,48 @@ describe('auth headers and 401 handling', () => {
     } finally {
       setUnauthorizedHandler(null)
     }
+  })
+})
+
+describe('ApiError class and helpers', () => {
+  it('throws an ApiError instance and exposes readable message for structured 409 detail', async () => {
+    mockFetch({
+      ok: false,
+      status: 409,
+      statusText: 'Conflict',
+      json: () =>
+        Promise.resolve({
+          detail: {
+            message: 'A job with this source and destination already exists.',
+            conflicting_job_id: 'job-99',
+            conflicting_job_name: 'Existing Job',
+          },
+        }),
+    })
+
+    let caught: unknown
+    try {
+      await api.createJob({
+        name: 'Dup',
+        source_label: 'docs',
+        destination_label: 'main',
+      })
+    } catch (err) {
+      caught = err
+    }
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught).toBeInstanceOf(api.ApiError)
+    expect(api.isApiError(caught)).toBe(true)
+    expect(api.getErrorStatus(caught)).toBe(409)
+    expect((caught as Error).message).toBe('A job with this source and destination already exists.')
+    expect((caught as Error).message).not.toContain('[object Object]')
+  })
+
+  it('extracts status from plain error-like objects and returns undefined otherwise', () => {
+    expect(api.getErrorStatus(Object.assign(new Error('nope'), { status: 422 }))).toBe(422)
+    expect(api.getErrorStatus(new Error('plain'))).toBeUndefined()
+    expect(api.getErrorStatus(null)).toBeUndefined()
+    expect(api.isApiError(new Error('plain'))).toBe(false)
   })
 })

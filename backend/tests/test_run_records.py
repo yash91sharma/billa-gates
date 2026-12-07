@@ -517,3 +517,47 @@ async def test_cancel_on_a_missing_row_leaves_no_row_behind(engine):
         rows = (await s.execute(select(BackupRun))).scalars().all()
 
     assert rows == []
+
+
+def test_duration_since_handles_non_utc_offset_and_clamps_negative_skew():
+    ist = timezone(timedelta(hours=5, minutes=30))
+    started_naive_utc = datetime(2026, 6, 1, 12, 0, 0)
+    # 17:31+05:30 == 12:01 UTC -> 60s
+    now_ist = datetime(2026, 6, 1, 17, 31, 0, tzinfo=ist)
+    assert run_records._duration_since(started_naive_utc, now_ist) == 60
+
+    # Clock jumped backwards -> clamp at 0 instead of negative duration
+    earlier = datetime(2026, 6, 1, 11, 59, 0, tzinfo=timezone.utc)
+    assert run_records._duration_since(started_naive_utc, earlier) == 0
+
+
+async def test_trim_history_deletes_excess_rows_in_single_statement(engine, factory):
+    from sqlalchemy import event
+
+    await _make_job(factory)
+    async with factory() as s:
+        s.add(AppSettings(id=1, keep_last_runs=3))
+        await s.commit()
+    ids = await _seed_runs(factory, 20)
+
+    statements: list[str] = []
+
+    def _on_execute(_conn, _cursor, statement, _params, _ctx, _executemany):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_execute)
+    try:
+        await run_records.trim_history(factory, JOB_ID)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_execute)
+
+    async with factory() as s:
+        kept = set(
+            (await s.execute(select(BackupRun.id).where(BackupRun.job_id == JOB_ID)))
+            .scalars()
+            .all()
+        )
+    assert kept == set(ids[-3:])
+    delete_stmts = [st for st in statements if st.lstrip().upper().startswith("DELETE")]
+    assert len(delete_stmts) == 1, f"Expected 1 DELETE, ran {len(delete_stmts)}"
+    assert len(statements) <= 4, f"Expected <=4 statements total, ran {len(statements)}"

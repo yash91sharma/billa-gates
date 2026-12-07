@@ -13,7 +13,7 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   plugins: [react(), tailwindcss()],
@@ -38,11 +38,6 @@ export default defineConfig({
     // working Storage and every `window.localStorage` call throws. Turning the
     // Node feature off lets jsdom's implementation through.
     execArgv: ['--no-experimental-webstorage'],
-    poolOptions: {
-      threads: {
-        minThreads: 2,
-        maxThreads: 8,
-      },
-    },
+    maxWorkers: 8,
   },
 })

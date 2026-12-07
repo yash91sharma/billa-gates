@@ -33,6 +33,8 @@ _B64URL = re.compile(r"^[A-Za-z0-9_-]+$")
 _EXACT_PUSH_HOSTS = {"fcm.googleapis.com", "updates.push.services.mozilla.com"}
 _WILDCARD_PUSH_SUFFIXES = (".push.apple.com", ".notify.windows.com")
 _RECORD_SIZE = 4096
+# Single RFC 8188 record holds plaintext + 1B delimiter (0x02) + 16B GCM tag.
+_MAX_PLAINTEXT_BYTES = _RECORD_SIZE - 17
 
 
 class WebPushError(ValueError):
@@ -107,6 +109,11 @@ def validate_subscription_keys(p256dh: str, auth: str) -> None:
 
 def encrypt_payload(plaintext: bytes, p256dh: str, auth: str) -> bytes:
     """Encrypt `plaintext` with RFC 8291 + RFC 8188 `aes128gcm`."""
+    if len(plaintext) > _MAX_PLAINTEXT_BYTES:
+        raise WebPushError(
+            f"Push payload too large ({len(plaintext)} bytes; "
+            f"max {_MAX_PLAINTEXT_BYTES})"
+        )
     ua_public, ua_public_bytes, auth_bytes = _decode_subscription_keys(p256dh, auth)
     as_private = ec.generate_private_key(ec.SECP256R1())
     as_public_bytes = as_private.public_key().public_bytes(

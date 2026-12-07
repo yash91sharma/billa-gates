@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import * as api from '@/lib/api'
 import { clearTabToken, safeReturnPath, setUnauthorizedHandler } from '@/lib/auth'
+import { queryKeys } from '@/lib/queryKeys'
 import { Skeleton } from './ui/skeleton'
 
 export default function AuthGuard() {
@@ -11,7 +12,7 @@ export default function AuthGuard() {
   const queryClient = useQueryClient()
 
   const { data: authState, isLoading } = useQuery({
-    queryKey: ['authState'],
+    queryKey: queryKeys.authState,
     queryFn: api.getAuthState,
     retry: false,
   })

@@ -14,7 +14,9 @@ import type { CheckStatus, RunStatus } from '../lib/types'
 const BADGE_BASE =
   'inline-flex items-center gap-1.5 rounded-sm px-2 py-0.5 text-xs font-medium whitespace-nowrap'
 
-const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
+type BadgeStatusKey = RunStatus | CheckStatus | 'pending'
+
+const STATUS_CONFIG: Record<BadgeStatusKey, { label: string; className: string }> = {
   running: {
     label: 'running',
     className: `badge-running bg-info-subtle text-info-subtle-foreground ${BADGE_BASE}`,

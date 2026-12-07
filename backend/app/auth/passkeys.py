@@ -39,7 +39,8 @@ from webauthn.helpers.structs import (
 
 from app.core.logging import get_logger
 from app.core.net import format_origin, parse_http_url
-from app.db.models import Passkey, _utcnow
+from app.core.time import utcnow_aware, utcnow_naive
+from app.db.models import Passkey
 
 logger = get_logger(__name__)
 
@@ -56,10 +57,6 @@ ChallengeKind = Literal["register", "login"]
 _DOMAIN_RE = re.compile(
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
-
-
-def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class PasskeyError(ValueError):
@@ -140,7 +137,7 @@ def webauthn_origin(origin: str | None, host: str | None) -> tuple[str, str]:
 class PasskeyChallenges:
     """In-memory one-time WebAuthn challenges with separate register/login pools."""
 
-    def __init__(self, now_fn: Callable[[], datetime] = _now_utc) -> None:
+    def __init__(self, now_fn: Callable[[], datetime] = utcnow_aware) -> None:
         self._now = now_fn
         self._lock = threading.Lock()
         self._pools: dict[ChallengeKind, dict[str, PendingChallenge]] = {
@@ -321,7 +318,7 @@ async def finish_registration(
         transports=transports,
         backed_up=verified.credential_backed_up,
         label=label,
-        created_at=_utcnow(),
+        created_at=utcnow_naive(),
     )
     try:
         async with factory() as session:
@@ -378,7 +375,7 @@ async def _save_login_use(
         .values(
             sign_count=new_sign_count,
             backed_up=backed_up,
-            last_used_at=_utcnow(),
+            last_used_at=utcnow_naive(),
         )
     )
     async with factory() as session:

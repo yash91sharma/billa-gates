@@ -34,12 +34,14 @@ def _usage_only_for_real_dirs(total: int = 1000, used: int = 600, free: int = 30
     return fake
 
 
-async def _create_job(client, source_label: str, destination_label: str) -> dict:
+async def _create_job(
+    client, source_label: str, destination_label: str, name: str | None = None
+) -> dict:
     with patch("os.path.isdir", return_value=True):
         resp = await client.post(
             "/api/jobs",
             json={
-                "name": f"Job {source_label}",
+                "name": name or f"Job {source_label}",
                 "source_label": source_label,
                 "destination_label": destination_label,
                 "restic_password": "pw",
@@ -622,3 +624,42 @@ async def test_the_plain_destinations_list_still_returns_bare_labels(client, tmp
     assert plain.json() == ["main"]
     assert usage.status_code == 200
     assert usage.json()["destinations"][0]["label"] == "main"
+
+
+async def test_rename_destination_rejects_name_collision_with_409(client, tmp_path):
+    """Renaming into a destination that already holds a job with the same name
+    (exact or case-insensitive) would collide on /destinations/<new>/<name>."""
+    dests = tmp_path / "destinations"
+    (dests / "newlabel").mkdir(parents=True)
+
+    await _create_job(client, "docs", "oldlabel", name="Photos")
+    await _create_job(client, "music", "newlabel", name="photos")
+
+    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+        resp = await client.post(
+            "/api/mounts/destinations/rename",
+            json={"old_label": "oldlabel", "new_label": "newlabel"},
+        )
+    assert resp.status_code == 409
+    assert "photos" in resp.json()["detail"].lower()
+
+
+async def test_rename_destination_rejects_db_running_row_with_409(
+    client, db_session, tmp_path
+):
+    from app.db.models import RunStatus
+    from tests.conftest import make_run_row
+
+    dests = tmp_path / "destinations"
+    (dests / "newlabel").mkdir(parents=True)
+
+    job = await _create_job(client, "docs", "oldlabel")
+    make_run_row(db_session, job["id"], status=RunStatus.running, finished_at=None)
+    await db_session.commit()
+
+    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+        resp = await client.post(
+            "/api/mounts/destinations/rename",
+            json={"old_label": "oldlabel", "new_label": "newlabel"},
+        )
+    assert resp.status_code == 409

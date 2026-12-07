@@ -2,26 +2,19 @@
 
 import re
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any
 
 from apscheduler.triggers.cron import CronTrigger
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core.core_schema import ValidationInfo
 
-from app.api.schemas.base import UTCDateTime
+from app.api.schemas.base import UTCDateTime, validate_label
+from app.core.time import utcnow_aware
 from app.db.models import CheckMode, CompressionMode, ScheduleType
 
-# name and the two labels are single path components concatenated into
-# /sources/<label> and /destinations/<label>/<name>. The whitelist requires a
-# leading word character (\w — unicode letters, digits, underscore) so '.',
-# '..', and hidden '.name' directories are rejected, then allows word
-# characters, spaces, inner dots, and hyphens. '/' is excluded entirely, so a
-# value can never traverse outside the root it is joined to.
-#
-# `name` is included because it names the job's repository directory — it is
-# not a free-text label. That also rules out punctuation like the em-dash in
-# 'Documents — Daily'.
-_PATH_COMPONENT_RE = re.compile(r"^[\w][\w .-]*$")
+# Preserved alias for internal callers/tests.
+_validate_label = validate_label
+
 _INTERVAL_RE = re.compile(r"^([1-9][0-9]*)(h|d|m)$")
 
 # Minimum cron interval: 1 hour (3600 seconds).
@@ -68,25 +61,7 @@ def _validate_keep_within(value: str, field_name: str) -> str:
     return value
 
 
-def _validate_label(value: str, field_name: str) -> str:
-    """Validate a mount label or job name as one safe path component.
-
-    Rejects the path-traversal vectors ('/', '.', '..') outright: a
-    source_label of '..' would resolve /sources/.. to the container root and
-    silently back up the filesystem, and a name of '..' would point the
-    repository at /destinations. The remaining whitelist keeps any reasonable
-    directory name working (unicode letters and digits included).
-    """
-    if not _PATH_COMPONENT_RE.fullmatch(value):
-        raise ValueError(
-            f"{field_name} must start with a letter, digit, or underscore and "
-            f"may contain only letters, digits, underscores, spaces, dots, "
-            f"and hyphens ('/', '.', and '..' are not allowed)"
-        )
-    return value
-
-
-def _validate_schedule_value(schedule_type: ScheduleType, schedule_value: str) -> None:
+def validate_schedule_value(schedule_type: ScheduleType, schedule_value: str) -> None:
     """Validate schedule_value against schedule_type rules.
 
     Interval: must match r'^([1-9][0-9]*)(h|d|m)$'; minimum 5 minutes.
@@ -113,9 +88,7 @@ def _validate_schedule_value(schedule_type: ScheduleType, schedule_value: str) -
 
         # Enforce hourly-or-less-frequent by checking the gap between the
         # next two fire times.
-        from datetime import timezone
-
-        now = datetime.now(timezone.utc)
+        now = utcnow_aware()
         t1: datetime | None = trigger.get_next_fire_time(None, now)
         if t1 is not None:
             t2: datetime | None = trigger.get_next_fire_time(t1, t1)
@@ -126,6 +99,9 @@ def _validate_schedule_value(schedule_type: ScheduleType, schedule_value: str) -
                         "Cron schedule fires more than once per hour; "
                         "minimum allowed frequency is hourly"
                     )
+
+
+_validate_schedule_value = validate_schedule_value
 
 
 class JobCreate(BaseModel):
@@ -141,38 +117,38 @@ class JobCreate(BaseModel):
     enabled: bool = True
 
     # --- Retention policy ---
-    retain_keep_last: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_hourly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_daily: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_weekly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_monthly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_yearly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_within: Optional[str] = None
-    retain_keep_within_hourly: Optional[str] = None
-    retain_keep_within_daily: Optional[str] = None
-    retain_keep_within_weekly: Optional[str] = None
-    retain_keep_within_monthly: Optional[str] = None
-    retain_keep_within_yearly: Optional[str] = None
+    retain_keep_last: int | None = Field(None, ge=1, le=9999)
+    retain_keep_hourly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_daily: int | None = Field(None, ge=1, le=9999)
+    retain_keep_weekly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_monthly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_yearly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_within: str | None = None
+    retain_keep_within_hourly: str | None = None
+    retain_keep_within_daily: str | None = None
+    retain_keep_within_weekly: str | None = None
+    retain_keep_within_monthly: str | None = None
+    retain_keep_within_yearly: str | None = None
 
     # --- Backup options ---
-    exclude_patterns: Optional[List[str]] = None
+    exclude_patterns: list[str] | None = None
     exclude_caches: bool = False
-    exclude_if_present: Optional[List[str]] = None
+    exclude_if_present: list[str] | None = None
     one_file_system: bool = False
     no_scan: bool = False
-    tags: Optional[List[str]] = None
-    compression: Optional[CompressionMode] = None
-    pack_size: Optional[int] = Field(None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
-    read_concurrency: Optional[int] = Field(None, ge=1)
-    timeout_hours: Optional[int] = Field(
+    tags: list[str] | None = None
+    compression: CompressionMode | None = None
+    pack_size: int | None = Field(None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
+    read_concurrency: int | None = Field(None, ge=1)
+    timeout_hours: int | None = Field(
         None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
     )
 
     # --- Integrity verification ---
     check_enabled: bool = False
-    check_mode: Optional[CheckMode] = None
-    check_subset_percent: Optional[int] = Field(None, ge=1, le=100)
-    check_timeout_hours: Optional[int] = Field(
+    check_mode: CheckMode | None = None
+    check_subset_percent: int | None = Field(None, ge=1, le=100)
+    check_timeout_hours: int | None = Field(
         None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
     )
 
@@ -185,9 +161,7 @@ class JobCreate(BaseModel):
         "retain_keep_within_yearly",
     )
     @classmethod
-    def validate_keep_within(
-        cls, v: Optional[str], info: ValidationInfo
-    ) -> Optional[str]:
+    def validate_keep_within(cls, v: str | None, info: ValidationInfo) -> str | None:
         return v if v is None else _validate_keep_within(v, info.field_name or "value")
 
     @field_validator("name")
@@ -227,44 +201,44 @@ class JobUpdate(BaseModel):
     are enforced at the route layer, where the stored values are available.
     """
 
-    name: Optional[str] = Field(None, max_length=128)
-    source_label: Optional[str] = None
-    destination_label: Optional[str] = None
-    restic_password: Optional[str] = None
-    schedule_type: Optional[ScheduleType] = None
-    schedule_value: Optional[str] = None
-    enabled: Optional[bool] = None
+    name: str | None = Field(None, max_length=128)
+    source_label: str | None = None
+    destination_label: str | None = None
+    restic_password: str | None = None
+    schedule_type: ScheduleType | None = None
+    schedule_value: str | None = None
+    enabled: bool | None = None
 
-    retain_keep_last: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_hourly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_daily: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_weekly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_monthly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_yearly: Optional[int] = Field(None, ge=1, le=9999)
-    retain_keep_within: Optional[str] = None
-    retain_keep_within_hourly: Optional[str] = None
-    retain_keep_within_daily: Optional[str] = None
-    retain_keep_within_weekly: Optional[str] = None
-    retain_keep_within_monthly: Optional[str] = None
-    retain_keep_within_yearly: Optional[str] = None
+    retain_keep_last: int | None = Field(None, ge=1, le=9999)
+    retain_keep_hourly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_daily: int | None = Field(None, ge=1, le=9999)
+    retain_keep_weekly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_monthly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_yearly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_within: str | None = None
+    retain_keep_within_hourly: str | None = None
+    retain_keep_within_daily: str | None = None
+    retain_keep_within_weekly: str | None = None
+    retain_keep_within_monthly: str | None = None
+    retain_keep_within_yearly: str | None = None
 
-    exclude_patterns: Optional[List[str]] = None
-    exclude_caches: Optional[bool] = None
-    exclude_if_present: Optional[List[str]] = None
-    one_file_system: Optional[bool] = None
-    no_scan: Optional[bool] = None
-    tags: Optional[List[str]] = None
-    compression: Optional[CompressionMode] = None
-    pack_size: Optional[int] = Field(None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
-    read_concurrency: Optional[int] = Field(None, ge=1)
-    timeout_hours: Optional[int] = Field(
+    exclude_patterns: list[str] | None = None
+    exclude_caches: bool | None = None
+    exclude_if_present: list[str] | None = None
+    one_file_system: bool | None = None
+    no_scan: bool | None = None
+    tags: list[str] | None = None
+    compression: CompressionMode | None = None
+    pack_size: int | None = Field(None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
+    read_concurrency: int | None = Field(None, ge=1)
+    timeout_hours: int | None = Field(
         None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
     )
 
-    check_enabled: Optional[bool] = None
-    check_mode: Optional[CheckMode] = None
-    check_subset_percent: Optional[int] = Field(None, ge=1, le=100)
-    check_timeout_hours: Optional[int] = Field(
+    check_enabled: bool | None = None
+    check_mode: CheckMode | None = None
+    check_subset_percent: int | None = Field(None, ge=1, le=100)
+    check_timeout_hours: int | None = Field(
         None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
     )
 
@@ -277,24 +251,22 @@ class JobUpdate(BaseModel):
         "retain_keep_within_yearly",
     )
     @classmethod
-    def validate_keep_within(
-        cls, v: Optional[str], info: ValidationInfo
-    ) -> Optional[str]:
+    def validate_keep_within(cls, v: str | None, info: ValidationInfo) -> str | None:
         return v if v is None else _validate_keep_within(v, info.field_name or "value")
 
     @field_validator("name")
     @classmethod
-    def validate_name(cls, v: Optional[str]) -> Optional[str]:
+    def validate_name(cls, v: str | None) -> str | None:
         return v if v is None else _validate_label(v, "name")
 
     @field_validator("source_label")
     @classmethod
-    def validate_source_label(cls, v: Optional[str]) -> Optional[str]:
+    def validate_source_label(cls, v: str | None) -> str | None:
         return v if v is None else _validate_label(v, "source_label")
 
     @field_validator("destination_label")
     @classmethod
-    def validate_destination_label(cls, v: Optional[str]) -> Optional[str]:
+    def validate_destination_label(cls, v: str | None) -> str | None:
         return v if v is None else _validate_label(v, "destination_label")
 
 
@@ -307,25 +279,25 @@ class RunSummarySchema(BaseModel):
     job_id: str
     kind: str = "backup"
     status: str
-    reason: Optional[str] = None
+    reason: str | None = None
     triggered_by: str
     started_at: UTCDateTime
-    finished_at: Optional[UTCDateTime] = None
-    duration_seconds: Optional[int] = None
-    snapshot_id: Optional[str] = None
-    files_new: Optional[int] = None
-    files_changed: Optional[int] = None
-    files_unmodified: Optional[int] = None
-    dirs_new: Optional[int] = None
-    dirs_changed: Optional[int] = None
-    dirs_unmodified: Optional[int] = None
-    data_added_bytes: Optional[int] = None
-    data_added_packed_bytes: Optional[int] = None
-    total_bytes_processed: Optional[int] = None
-    prune_status: Optional[str] = None
-    check_status: Optional[str] = None
+    finished_at: UTCDateTime | None = None
+    duration_seconds: int | None = None
+    snapshot_id: str | None = None
+    files_new: int | None = None
+    files_changed: int | None = None
+    files_unmodified: int | None = None
+    dirs_new: int | None = None
+    dirs_changed: int | None = None
+    dirs_unmodified: int | None = None
+    data_added_bytes: int | None = None
+    data_added_packed_bytes: int | None = None
+    total_bytes_processed: int | None = None
+    prune_status: str | None = None
+    check_status: str | None = None
     # Populated only for /runs/recent responses (joined from BackupJob).
-    job_name: Optional[str] = None
+    job_name: str | None = None
 
 
 class SnapshotResponse(BaseModel):
@@ -339,9 +311,9 @@ class SnapshotResponse(BaseModel):
     snapshot_id: str
     snapshot_time: UTCDateTime
     hostname: str
-    paths: List[str]
-    tags: Optional[List[str]] = None
-    size_bytes: Optional[int] = None
+    paths: list[str]
+    tags: list[str] | None = None
+    size_bytes: int | None = None
 
 
 class JobResponse(BaseModel):
@@ -363,41 +335,41 @@ class JobResponse(BaseModel):
     schedule_value: str
     enabled: bool
 
-    retain_keep_last: Optional[int] = None
-    retain_keep_hourly: Optional[int] = None
-    retain_keep_daily: Optional[int] = None
-    retain_keep_weekly: Optional[int] = None
-    retain_keep_monthly: Optional[int] = None
-    retain_keep_yearly: Optional[int] = None
-    retain_keep_within: Optional[str] = None
-    retain_keep_within_hourly: Optional[str] = None
-    retain_keep_within_daily: Optional[str] = None
-    retain_keep_within_weekly: Optional[str] = None
-    retain_keep_within_monthly: Optional[str] = None
-    retain_keep_within_yearly: Optional[str] = None
+    retain_keep_last: int | None = None
+    retain_keep_hourly: int | None = None
+    retain_keep_daily: int | None = None
+    retain_keep_weekly: int | None = None
+    retain_keep_monthly: int | None = None
+    retain_keep_yearly: int | None = None
+    retain_keep_within: str | None = None
+    retain_keep_within_hourly: str | None = None
+    retain_keep_within_daily: str | None = None
+    retain_keep_within_weekly: str | None = None
+    retain_keep_within_monthly: str | None = None
+    retain_keep_within_yearly: str | None = None
 
-    exclude_patterns: Optional[List[str]] = None
+    exclude_patterns: list[str] | None = None
     exclude_caches: bool = False
-    exclude_if_present: Optional[List[str]] = None
+    exclude_if_present: list[str] | None = None
     one_file_system: bool = False
     no_scan: bool = False
-    tags: Optional[List[str]] = None
-    compression: Optional[str] = None
-    pack_size: Optional[int] = None
-    read_concurrency: Optional[int] = None
-    timeout_hours: Optional[int] = None
+    tags: list[str] | None = None
+    compression: str | None = None
+    pack_size: int | None = None
+    read_concurrency: int | None = None
+    timeout_hours: int | None = None
 
     check_enabled: bool = False
-    check_mode: Optional[str] = None
-    check_subset_percent: Optional[int] = None
-    check_timeout_hours: Optional[int] = None
+    check_mode: str | None = None
+    check_subset_percent: int | None = None
+    check_timeout_hours: int | None = None
 
     created_at: UTCDateTime
     updated_at: UTCDateTime
 
     # Computed fields injected by the route layer.
-    next_run_time: Optional[UTCDateTime] = None
-    last_run: Optional[RunSummarySchema] = None
+    next_run_time: UTCDateTime | None = None
+    last_run: RunSummarySchema | None = None
 
 
 class JobCommandResponse(BaseModel):
@@ -418,10 +390,10 @@ class JobCommandResponse(BaseModel):
     # keep the two apart — nothing in the second group ever runs on a schedule.
     group: str
     runs: bool
-    condition: Optional[str] = None
+    condition: str | None = None
     env: dict[str, str]
-    argv: List[str]
-    command: Optional[str] = None
+    argv: list[str]
+    command: str | None = None
 
 
 class RestoreInstructionsResponse(BaseModel):
@@ -437,7 +409,7 @@ class RestoreInstructionsResponse(BaseModel):
     # The folder at the top level of the backup drive that is this job's
     # repository, and what restic keeps inside it.
     repository_folder: str
-    repository_contents: List[str]
+    repository_contents: list[str]
     # The marker file at the top level of the drive (the sentinel every run
     # checks for), so the operator can tell they have the right drive.
     drive_marker: str
@@ -453,10 +425,10 @@ class RestoreInstructionsResponse(BaseModel):
     compose_mapping: str
     restore_root: str
     restore_root_mounted: bool
-    linux_commands: List[str]
-    desktop_commands: List[str]
+    linux_commands: list[str]
+    desktop_commands: list[str]
     # Empty unless a folder is mounted at `restore_root`.
-    container_commands: List[str]
+    container_commands: list[str]
 
 
 class LockInfo(BaseModel):
@@ -469,12 +441,12 @@ class LockInfo(BaseModel):
 
     id: str
     short_id: str
-    created_at: Optional[UTCDateTime] = None
-    age_seconds: Optional[int] = None
-    hostname: Optional[str] = None
-    username: Optional[str] = None
-    pid: Optional[int] = None
-    exclusive: Optional[bool] = None
+    created_at: UTCDateTime | None = None
+    age_seconds: int | None = None
+    hostname: str | None = None
+    username: str | None = None
+    pid: int | None = None
+    exclusive: bool | None = None
 
 
 class UnlockResponse(BaseModel):
@@ -487,8 +459,8 @@ class UnlockResponse(BaseModel):
     every subsequent run failed.
     """
 
-    removed: List[LockInfo]
-    remaining: List[LockInfo]
+    removed: list[LockInfo]
+    remaining: list[LockInfo]
     output: str
 
 
@@ -496,8 +468,8 @@ class JobCheckRequest(BaseModel):
     """Payload to trigger a manual integrity check."""
 
     check_mode: CheckMode = CheckMode.structural
-    check_subset_percent: Optional[int] = Field(None, ge=1, le=100)
-    timeout_hours: Optional[int] = Field(None, ge=1, le=168)
+    check_subset_percent: int | None = Field(None, ge=1, le=100)
+    timeout_hours: int | None = Field(None, ge=1, le=168)
 
     @model_validator(mode="after")
     def validate_subset_percent(self) -> "JobCheckRequest":
@@ -506,3 +478,16 @@ class JobCheckRequest(BaseModel):
                 "check_subset_percent is required when check_mode is 'subset'"
             )
         return self
+
+
+class TriggerRunResponse(BaseModel):
+    """Response returned by manual backup, prune, and check triggers."""
+
+    run_id: str
+
+
+class JobToggleResponse(BaseModel):
+    """Response returned by POST /api/jobs/{id}/enable and /disable."""
+
+    id: str
+    enabled: bool

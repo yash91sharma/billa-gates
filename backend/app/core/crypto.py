@@ -55,8 +55,11 @@ def open_secret(stored: str, key: SecretStr | None) -> str:
 
 def _reseal_value(stored: str, key: SecretStr) -> str | None:
     if stored.startswith(ENCRYPTED_PREFIX):
+        # Verify the configured BG_SECRET_KEY can open existing sealed values
+        # at startup rather than failing lazily on the first backup or login.
+        open_secret(stored, key)
         return None
-    return seal_secret(open_secret(stored, key), key)
+    return seal_secret(stored, key)
 
 
 @log_call

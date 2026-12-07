@@ -37,7 +37,7 @@ command: ones the app never runs, handed to an operator to type by hand. See
 import os
 import posixpath
 import shlex
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.core import fs
 from app.core.logging import get_logger, log_call
@@ -71,7 +71,7 @@ LOCK_ID_PLACEHOLDER: str = "<id-of-each-lock>"
 MASKED_PASSWORD: str = "<this job's repository password>"  # noqa: S105
 
 
-def _env_for_display(repo_path: str) -> Dict[str, str]:
+def _env_for_display(repo_path: str) -> dict[str, str]:
     """The environment restic is given, with the password replaced by a label.
 
     Built from the same helper the subprocesses use so a new variable shows up
@@ -84,13 +84,13 @@ def _step(
     step: str,
     title: str,
     description: str,
-    argv: List[str],
+    argv: list[str],
     *,
-    env: Dict[str, str],
+    env: dict[str, str],
     runs: bool,
     group: str = GROUP_BACKUP_RUN,
-    condition: Optional[str] = None,
-) -> Dict[str, Any]:
+    condition: str | None = None,
+) -> dict[str, Any]:
     return {
         "step": step,
         "title": title,
@@ -106,7 +106,7 @@ def _step(
 
 def _skipped_step(
     step: str, title: str, description: str, condition: str
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """A pipeline step that this job's configuration turns off entirely.
 
     Rendered without a command on purpose: showing one for a step that never
@@ -126,8 +126,8 @@ def _skipped_step(
 
 
 def _backup_run_commands(
-    job: BackupJob, repo_path: str, env: Dict[str, str], *, auto_unlock: bool
-) -> List[Dict[str, Any]]:
+    job: BackupJob, repo_path: str, env: dict[str, str], *, auto_unlock: bool
+) -> list[dict[str, Any]]:
     """The pipeline in run_backup order (app/services/backup_runner.py)."""
     source_path: str = backup_runner.build_source_path(job.source_label)
     unlock_description = (
@@ -135,7 +135,7 @@ def _backup_run_commands(
         "Snapshots and their data are not touched."
     )
 
-    commands: List[Dict[str, Any]] = [
+    commands: list[dict[str, Any]] = [
         _step(
             "verify_repository",
             "Verify the repository",
@@ -201,7 +201,7 @@ def _backup_run_commands(
         ),
     ]
 
-    retention_kwargs: Dict[str, Any] = backup_runner.build_retention_kwargs(job)
+    retention_kwargs: dict[str, Any] = backup_runner.build_retention_kwargs(job)
     retention_description = (
         "Applies the retention policy by dropping snapshot references. It does "
         "not free disk space on its own — that is what Prune does."
@@ -241,7 +241,7 @@ def _backup_run_commands(
     return commands
 
 
-def _on_demand_commands(env: Dict[str, str]) -> List[Dict[str, Any]]:
+def _on_demand_commands(env: dict[str, str]) -> list[dict[str, Any]]:
     """The button-triggered commands (run_prune, run_check, the unlock route).
 
     None of these are part of a backup and none of them are scheduled — the
@@ -377,7 +377,7 @@ def _on_demand_commands(env: Dict[str, str]) -> List[Dict[str, Any]]:
 @log_call
 def build_job_commands(
     job: BackupJob, *, auto_unlock: bool = True
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Return the restic commands this job causes: the backup run first, in
     pipeline order, then the button-triggered ones.
 
@@ -385,7 +385,7 @@ def build_job_commands(
     runs on every backup or only on the stale-lock retry.
     """
     repo_path: str = repository.build_repo_path(job.destination_label, job.name)
-    env: Dict[str, str] = _env_for_display(repo_path)
+    env: dict[str, str] = _env_for_display(repo_path)
 
     return [
         *_backup_run_commands(job, repo_path, env, auto_unlock=auto_unlock),
@@ -428,7 +428,7 @@ CONTAINER_NAME: str = "billa-gates"
 # restic's repository layout, so the operator can confirm they are pointing at
 # the right folder before typing a password into it. Recorded from a repository
 # this app created (restic 0.19.1).
-REPOSITORY_CONTENTS: List[str] = [
+REPOSITORY_CONTENTS: list[str] = [
     "config",
     "data/",
     "index/",
@@ -438,7 +438,7 @@ REPOSITORY_CONTENTS: List[str] = [
 ]
 
 
-def _restore_argvs(repo: str, snapshot_ref: str, target: str) -> List[List[str]]:
+def _restore_argvs(repo: str, snapshot_ref: str, target: str) -> list[list[str]]:
     """List the snapshots, then restore one into `target`.
 
     `-r` rather than an `export RESTIC_REPOSITORY=` line: it survives `sudo`,
@@ -458,7 +458,7 @@ def _restore_argvs(repo: str, snapshot_ref: str, target: str) -> List[List[str]]
     ]
 
 
-def _join_for_editing(argv: List[str]) -> str:
+def _join_for_editing(argv: list[str]) -> str:
     """`shlex.join`, except that an argument holding a placeholder is always
     single-quoted.
 
@@ -480,7 +480,7 @@ def _join_for_editing(argv: List[str]) -> str:
 @log_call
 def build_restore_instructions(
     job: BackupJob, *, restore_root_mounted: bool
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Return everything the Restore card needs to tell someone how to get
     this job's files back by hand.
 
@@ -510,7 +510,7 @@ def build_restore_instructions(
     host_repo: str = posixpath.join(DRIVE_PLACEHOLDER, repository_folder)
     desktop = _restore_argvs(host_repo, snapshot_ref, TARGET_PLACEHOLDER)
     linux = [["sudo", *argv] for argv in desktop]
-    container: List[List[str]] = []
+    container: list[list[str]] = []
     if restore_root_mounted:
         container = [
             ["docker", "exec", "-it", CONTAINER_NAME, "sh"],

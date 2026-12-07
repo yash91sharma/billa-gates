@@ -1,8 +1,6 @@
 """Pydantic schemas for AppSettings and health/utility endpoints."""
 
-from typing import Optional
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SettingsUpdate(BaseModel):
@@ -22,6 +20,8 @@ class SettingsUpdate(BaseModel):
 class SettingsResponse(BaseModel):
     """Full settings record returned by GET/PUT /api/settings."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     notify_on_start: bool
     notify_on_success: bool
@@ -32,20 +32,20 @@ class SettingsResponse(BaseModel):
     keep_last_runs: int
     auto_unlock: bool
     metadata_timeout_seconds: int
-    restic_version: Optional[str] = None
+    restic_version: str | None = None
 
 
 class HealthResponse(BaseModel):
     """Response shape for GET /api/health."""
 
     scheduler_running: bool
-    restic_version: Optional[str]
+    restic_version: str | None
     db_ok: bool
 
 
 class ResticUpdateCheck(BaseModel):
     """Response shape for GET /api/settings/restic-update-check."""
 
-    current: Optional[str]
-    latest: Optional[str]
-    update_available: Optional[bool]
+    current: str | None
+    latest: str | None
+    update_available: bool | None

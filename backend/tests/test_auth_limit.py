@@ -21,6 +21,27 @@ def test_login_limit_blocks_after_max_failures_and_unblocks_after_window():
     assert limit.retry_after() is None
 
 
+def test_login_limit_failure_resets_expired_block_without_prior_retry_after():
+    t = [datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)]
+    limit = LoginLimit(now_fn=lambda: t[0])
+
+    for _ in range(MAX_FAILURES):
+        limit.failure()
+    assert limit.retry_after() == int(BLOCK_TIME.total_seconds())
+
+    # Block expires, and a single new failure arrives without retry_after() first
+    t[0] += BLOCK_TIME + timedelta(seconds=1)
+    limit.failure()
+    assert limit.retry_after() is None
+
+    # Remaining MAX_FAILURES - 1 failures are still allowed before re-blocking
+    for _ in range(MAX_FAILURES - 2):
+        limit.failure()
+        assert limit.retry_after() is None
+    limit.failure()
+    assert limit.retry_after() == int(BLOCK_TIME.total_seconds())
+
+
 def test_login_limit_success_clears_failures_and_block():
     t = [datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)]
     limit = LoginLimit(now_fn=lambda: t[0])

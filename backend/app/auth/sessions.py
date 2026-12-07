@@ -13,6 +13,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger
+from app.core.time import to_utc_naive, utcnow_naive
 from app.db.models import AuthSession
 
 logger = get_logger(__name__)
@@ -25,8 +26,8 @@ MAX_IDLE = timedelta(minutes=5)
 MAX_LIFETIME = timedelta(hours=12)
 
 
-def _now_naive() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+def _now_naive(now: datetime | None = None) -> datetime:
+    return to_utc_naive(now) if now is not None else utcnow_naive()
 
 
 def hash_token(token: str) -> str:
@@ -62,7 +63,7 @@ async def create_session(
 ) -> tuple[str, datetime]:
     """Create a per-tab session bound to `browser_token`; return `(tab_token, exp)`."""
     tab_token = secrets.token_urlsafe(TOKEN_BYTES)
-    current = now.replace(tzinfo=None) if now is not None else _now_naive()
+    current = _now_naive(now)
     expires = current + MAX_IDLE
     async with factory() as session:
         session.add(
@@ -86,7 +87,7 @@ async def get_valid_session(
     now: datetime | None = None,
 ) -> AuthSession | None:
     """Return the session row when valid and bound to `browser_token`. Read-only."""
-    current = now.replace(tzinfo=None) if now is not None else _now_naive()
+    current = _now_naive(now)
     browser_hash = hash_token(browser_token)
     async with factory() as session:
         row = await session.get(AuthSession, hash_token(tab_token))
@@ -101,7 +102,7 @@ async def touch_session(
     now: datetime | None = None,
 ) -> datetime | None:
     """Extend a valid session by MAX_IDLE, capped at MAX_LIFETIME."""
-    current = now.replace(tzinfo=None) if now is not None else _now_naive()
+    current = _now_naive(now)
     browser_hash = hash_token(browser_token)
     async with factory() as session:
         row = await session.get(AuthSession, hash_token(tab_token))
@@ -144,7 +145,7 @@ async def cleanup_expired_sessions(
     now: datetime | None = None,
 ) -> int:
     """Remove expired `auth_session` rows from SQLite."""
-    current = now.replace(tzinfo=None) if now is not None else _now_naive()
+    current = _now_naive(now)
     async with factory() as session:
         result = await session.execute(
             delete(AuthSession).where(AuthSession.expires_at <= current)

@@ -1,3 +1,4 @@
+import { fireEvent } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LoginPage from './LoginPage'
@@ -403,5 +404,33 @@ describe('LoginPage', () => {
     })
     expect(signalSpy).toHaveBeenCalledWith('bg.example.com', 'staleCredId')
     expect(passkeyLib.isDevicePasskeyPreferred()).toBe(false)
+  })
+
+  it('ignores concurrent form submits while login is in flight', async () => {
+    let resolveLogin!: (v: Awaited<ReturnType<typeof api.login>>) => void
+    vi.mocked(api.login).mockImplementation(() => new Promise((res) => (resolveLogin = res)))
+
+    const user = userEvent.setup()
+    const { container } = renderWithProviders(<LoginPage />, { route: '/login' })
+    await waitFor(() => expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument())
+
+    await user.type(screen.getByLabelText(/^password$/i), 'my-super-secure-password')
+    await user.type(screen.getByLabelText(/authenticator code/i), '654321')
+    const form = container.querySelector('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+
+    expect(api.login).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      resolveLogin({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: false,
+        idle_timeout_seconds: 300,
+        expires_at: '2026-12-03T20:00:00Z',
+        tab_token: 'tok',
+      })
+      await Promise.resolve()
+    })
   })
 })

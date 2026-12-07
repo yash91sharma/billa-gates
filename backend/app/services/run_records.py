@@ -28,14 +28,15 @@ lets the test suite point the whole pipeline at an in-memory SQLite.
 
 import traceback
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import datetime
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger, log_call
+from app.core.time import to_utc_naive, utcnow_aware
 from app.db.models import (
     AppSettings,
     BackupRun,
@@ -68,13 +69,12 @@ def session_factory(engine: AsyncEngine | Engine | Any) -> SessionFactory:
 
 
 def _duration_since(started_at: datetime, now: datetime) -> int:
-    """Whole seconds between a stored ``started_at`` and an aware ``now``.
+    """Whole seconds between a stored ``started_at`` and ``now``, clamped >= 0.
 
-    ``started_at`` is stored naive (the column is ``DateTime`` without a
-    timezone) and holds UTC, so the aware end of the subtraction is stripped
-    rather than the naive end being localized.
+    Both ends are normalized to naive UTC via ``to_utc_naive`` so aware
+    non-UTC timestamps and naive SQLite reads compare consistently.
     """
-    return int((now.replace(tzinfo=None) - started_at).total_seconds())
+    return max(0, int((to_utc_naive(now) - to_utc_naive(started_at)).total_seconds()))
 
 
 def _fill_skipped_steps(run: BackupRun) -> None:
@@ -107,7 +107,7 @@ async def create_running(
         job_id=job_id,
         kind=kind,
         status=RunStatus.running,
-        started_at=datetime.now(timezone.utc),
+        started_at=utcnow_aware(),
         triggered_by=triggered_by,
     )
     async with factory() as s:
@@ -131,7 +131,7 @@ async def create_skipped(
     come back to close it. Leaving ``check_status`` NULL here would make the UI
     poll the row forever waiting for a verification that was never started.
     """
-    now = datetime.now(timezone.utc)
+    now = utcnow_aware()
     run = BackupRun(
         id=str(uuid.uuid4()),
         job_id=job_id,
@@ -152,7 +152,7 @@ async def create_skipped(
 
 async def update(
     factory: SessionFactory, run_id: uuid.UUID | str, **columns: Any
-) -> Optional[BackupRun]:
+) -> BackupRun | None:
     """Write columns to a run row mid-pipeline, leaving it open.
 
     For everything a step records as it goes: a progress snapshot, the stats
@@ -181,11 +181,11 @@ async def finalize(
     factory: SessionFactory,
     run_id: uuid.UUID | str,
     *,
-    status: Optional[RunStatus] = None,
+    status: RunStatus | None = None,
     only_if_running: bool = False,
-    duration_seconds: Optional[int] = None,
+    duration_seconds: int | None = None,
     **columns: Any,
-) -> Optional[BackupRun]:
+) -> BackupRun | None:
     """Close a run row out and return it (detached, still readable).
 
     ``only_if_running`` is how a pipeline proposes an ending without
@@ -197,7 +197,7 @@ async def finalize(
     pre-flight failures (no password, missing sentinel, unreachable repository)
     pass 0 rather than recording the microseconds it took to notice.
     """
-    now: datetime = datetime.now(timezone.utc)
+    now: datetime = utcnow_aware()
     async with factory() as s:
         run: BackupRun | None = await s.get(BackupRun, str(run_id))
         if run is None:
@@ -224,9 +224,7 @@ async def finalize(
 
 
 @log_call
-async def cancel(
-    factory: SessionFactory, run_id: uuid.UUID | str
-) -> Optional[BackupRun]:
+async def cancel(factory: SessionFactory, run_id: uuid.UUID | str) -> BackupRun | None:
     """Finalize a run as ``canceled/user_canceled``.
 
     Unconditional on the current status on purpose. Stop SIGTERMs the restic
@@ -238,7 +236,7 @@ async def cancel(
     Any diagnostic the pipeline already captured is kept; the placeholder is
     only for a row that has nothing to show.
     """
-    now: datetime = datetime.now(timezone.utc)
+    now: datetime = utcnow_aware()
     async with factory() as s:
         run: BackupRun | None = await s.get(BackupRun, str(run_id))
         if run is None:
@@ -278,7 +276,7 @@ async def crash(
     to release the job from ``active_jobs``.
     """
     try:
-        now: datetime = datetime.now(timezone.utc)
+        now: datetime = utcnow_aware()
         async with factory() as s:
             run: BackupRun | None = await s.get(BackupRun, str(run_id))
             if run is None or run.status != RunStatus.running:
@@ -318,10 +316,9 @@ async def trim_history(factory: SessionFactory, job_id: str) -> None:
         )
         if len(ids_newest_first) <= keep_n:
             return
-        excess = ids_newest_first[keep_n:]
-        for old_id in excess:
-            old = await s.get(BackupRun, old_id)
-            if old is not None:
-                await s.delete(old)
+        excess = list(ids_newest_first[keep_n:])
+        for start in range(0, len(excess), 500):
+            batch = excess[start : start + 500]
+            await s.execute(delete(BackupRun).where(BackupRun.id.in_(batch)))
         await s.commit()
         logger.info(f"job_id={job_id} trimmed_runs deleted={len(excess)} kept={keep_n}")

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Passkeys from './Passkeys'
 import * as api from '../lib/api'
 import * as passkeyLib from '../lib/passkeys'
-import { renderWithProviders, screen, userEvent, waitFor } from '../test/utils'
+import { act, renderWithProviders, screen, userEvent, waitFor } from '../test/utils'
 
 vi.mock('../lib/api')
 vi.mock('../lib/passkeys', async () => {
@@ -105,6 +105,41 @@ describe('Passkeys component', () => {
     await user.click(screen.getByRole('button', { name: /remove/i }))
     await waitFor(() => {
       expect(api.deletePasskey).toHaveBeenCalledWith(1)
+    })
+  })
+
+  it('ignores rapid double-click on Remove while deletePasskey is in flight', async () => {
+    vi.mocked(api.getPasskeys).mockResolvedValue({
+      rp_id: 'bg.example.com',
+      user_id: 'userHandle123456789012',
+      passkeys: [
+        {
+          id: 7,
+          credential_id: 'credIdExisting',
+          label: 'Pixel 10 Pro',
+          rp_id: 'bg.example.com',
+          backed_up: true,
+          created_at: '2026-12-01T10:00:00Z',
+          last_used_at: null,
+        },
+      ],
+    })
+    let resolveDelete!: () => void
+    vi.mocked(api.deletePasskey).mockImplementation(
+      () => new Promise<void>((res) => (resolveDelete = res))
+    )
+
+    const user = userEvent.setup()
+    renderWithProviders(<Passkeys />)
+    const removeBtn = await screen.findByRole('button', { name: /remove pixel 10 pro/i })
+
+    await user.click(removeBtn)
+    await user.click(removeBtn)
+    expect(api.deletePasskey).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveDelete()
+      await Promise.resolve()
     })
   })
 })

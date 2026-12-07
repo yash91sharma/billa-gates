@@ -229,7 +229,7 @@ async def test_health_reports_db_failure_without_erroring(client):
 
     broken_session = AsyncMock()
     broken_session.execute.side_effect = RuntimeError("db locked")
-    broken_session.get.return_value = None
+    broken_session.get.side_effect = RuntimeError("db locked")
 
     async def _broken():
         yield broken_session
@@ -243,3 +243,38 @@ async def test_health_reports_db_failure_without_erroring(client):
             app.dependency_overrides[get_session] = prev
     assert resp.status_code == 200
     assert resp.json()["db_ok"] is False
+    assert resp.json()["restic_version"] is None
+
+
+async def test_get_or_create_settings_recovers_from_integrity_error(engine):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.api.routes.settings import _get_or_create_settings
+
+    await _seed_restic_version(engine, "0.19.1")
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    real_get = AsyncSession.get
+    real_commit = AsyncSession.commit
+    first_get = {"done": False}
+    first_commit = {"done": False}
+
+    async def racing_get(self, entity, ident, *a, **kw):
+        if not first_get["done"]:
+            first_get["done"] = True
+            return None
+        return await real_get(self, entity, ident, *a, **kw)
+
+    async def racing_commit(self, *a, **kw):
+        if not first_commit["done"]:
+            first_commit["done"] = True
+            raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint"))
+        return await real_commit(self, *a, **kw)
+
+    async with factory() as session:
+        with (
+            patch.object(AsyncSession, "get", racing_get),
+            patch.object(AsyncSession, "commit", racing_commit),
+        ):
+            row = await _get_or_create_settings(session)
+    assert row.restic_version == "0.19.1"

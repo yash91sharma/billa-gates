@@ -1,75 +1,25 @@
-import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import * as api from '../lib/api'
-import FieldLabel, { HelpIcon, helpId, labelId, type FieldHelp } from '../components/FieldLabel'
+import FieldLabel, { HelpIcon, helpId, labelId } from '../components/FieldLabel'
 import PageHeader from '../components/PageHeader'
 import Passkeys from '../components/Passkeys'
 import PushNotifications from '../components/PushNotifications'
+import RenameDestinationCard from '../components/settings/RenameDestinationCard'
+import ResticVersionCard from '../components/settings/ResticVersionCard'
+import { SETTINGS_HELP } from '../components/settings/settingsHelp'
+import ToggleRow from '../components/settings/ToggleRow'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Separator } from '../components/ui/separator'
-import { Switch } from '../components/ui/switch'
 import { TooltipProvider } from '../components/ui/tooltip'
-
-const HELP: Record<string, FieldHelp> = {
-  notifyOnStart: {
-    label: 'Notify on start',
-    description:
-      'Send a message when a backup run begins — useful to confirm scheduled jobs are firing.',
-  },
-  notifyOnSuccess: {
-    // The visible label keeps a split-span layout to stay invisible to broad
-    // getByText regexes used elsewhere in the page tests.
-    label: 'Notify on success',
-    description: 'Send a message when a backup completes cleanly without any failures.',
-  },
-  notifyOnFailure: {
-    label: 'Notify on failure',
-    description: 'Send a message when a backup ends in a failure.',
-  },
-  notifyOnWarning: {
-    label: 'Notify on warning',
-    description:
-      'Send a message when a backup completes with partial results (restic exit code 3).',
-  },
-  notifyOnVerification: {
-    label: 'Notify on verification',
-    description:
-      'Also send a message for restic check / repository verification results, not only for the backup itself.',
-  },
-  defaultTimeout: {
-    label: 'Default timeout hours',
-    description:
-      'Maximum wall time for a single backup run before the runner aborts it. Each job can override this on its own form.',
-    example: '24',
-  },
-  keepLastRuns: {
-    label: 'Keep last runs (per job)',
-    description:
-      'Older run records past this count are removed from the database after every run. Restic snapshots are never touched by this — only the run history.',
-    example: '100',
-  },
-  autoUnlock: {
-    label: 'Auto-clear stale restic locks before each backup',
-    description:
-      'Runs restic unlock at the start of every backup so a lock left behind by an abrupt termination (OOM, container restart) does not block all future runs.',
-  },
-  renameOldLabel: {
-    label: 'Current label',
-    description:
-      'The mount label the jobs point at today. Only labels mounted right now are listed, so a drive that has already been unplugged does not appear here.',
-  },
-  renameNewLabel: {
-    label: 'New label',
-    description:
-      'The mount label those jobs should point at from now on. It has to be mounted under /destinations, and must be one folder name — no slashes.',
-    example: 'wd-4tb',
-  },
-}
+import * as api from '../lib/api'
+import { queryKeys } from '../lib/queryKeys'
 
 export default function Settings() {
+  const queryClient = useQueryClient()
+  const dirtyRef = useRef(false)
   const [notifyStart, setNotifyStart] = useState(false)
   const [notifySuccess, setNotifySuccess] = useState(false)
   const [notifyFailure, setNotifyFailure] = useState(false)
@@ -82,31 +32,24 @@ export default function Settings() {
   // backend default (600) doesn't silently overwrite a stored value.
   const [metadataTimeout, setMetadataTimeout] = useState(600)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [oldLabel, setOldLabel] = useState('')
-  const [newLabel, setNewLabel] = useState('')
-  const [renameResult, setRenameResult] = useState<string | null>(null)
-  const [renameError, setRenameError] = useState<string | null>(null)
-  // The long-form help is collapsed; the one line that stops the destructive
-  // misreading ("it moves my data") is rendered unconditionally above it.
-  const [renameHelpOpen, setRenameHelpOpen] = useState(false)
 
   const { data: settings, error: settingsError } = useQuery({
-    queryKey: ['settings'],
+    queryKey: queryKeys.settings,
     queryFn: api.getSettings,
   })
 
   const { data: updateCheck, refetch: refetchUpdateCheck } = useQuery({
-    queryKey: ['resticUpdate'],
+    queryKey: queryKeys.resticUpdate,
     queryFn: api.checkResticUpdate,
   })
 
   const { data: destinations } = useQuery({
-    queryKey: ['destinationMounts'],
+    queryKey: queryKeys.mounts.destinations,
     queryFn: api.listDestinationMounts,
   })
 
   useEffect(() => {
-    if (settings) {
+    if (settings && !dirtyRef.current) {
       setNotifyStart(settings.notify_on_start)
       setNotifySuccess(settings.notify_on_success)
       setNotifyFailure(settings.notify_on_failure)
@@ -130,25 +73,17 @@ export default function Settings() {
     )
   }
 
-  let versionDisplay: string
-  if (updateCheck) {
-    if (updateCheck.update_available === true) {
-      versionDisplay = `Update available! Latest: ${updateCheck.latest} (current: ${updateCheck.current})`
-    } else if (updateCheck.update_available === false) {
-      const installed = settings?.restic_version ?? 'not detected'
-      versionDisplay = `${installed} — up to date`
-    } else {
-      versionDisplay = 'Update check unavailable'
+  function markDirty<T>(setter: (value: T) => void) {
+    return (value: T) => {
+      dirtyRef.current = true
+      setter(value)
     }
-  } else {
-    const installed = settings?.restic_version ?? 'not detected'
-    versionDisplay = `restic ${installed}`
   }
 
   async function handleSave() {
     setSaveError(null)
     try {
-      await api.updateSettings({
+      const saved = await api.updateSettings({
         notify_on_start: notifyStart,
         notify_on_success: notifySuccess,
         notify_on_failure: notifyFailure,
@@ -159,30 +94,11 @@ export default function Settings() {
         auto_unlock: autoUnlock,
         metadata_timeout_seconds: metadataTimeout,
       })
+      dirtyRef.current = false
+      queryClient.setQueryData(queryKeys.settings, saved)
       toast.success('Settings saved')
     } catch {
       setSaveError('Error: failed to save settings.')
-    }
-  }
-
-  async function handleRename() {
-    setRenameResult(null)
-    setRenameError(null)
-    try {
-      const result = await api.renameDestination(oldLabel, newLabel)
-      const count = result.affected_jobs.length
-      setRenameResult(`${count} job${count !== 1 ? 's' : ''} affected.`)
-    } catch (err: unknown) {
-      const status = (err as { status?: number }).status
-      if (status === 409) {
-        setRenameError('Destination already exists (conflict).')
-      } else if (status === 422) {
-        setRenameError('Invalid label (validation error).')
-      } else if (status === 404) {
-        setRenameError('Source not found: directory no longer exists.')
-      } else {
-        setRenameError('Failed to rename destination.')
-      }
     }
   }
 
@@ -209,15 +125,19 @@ export default function Settings() {
               <ToggleRow
                 id="notify-start"
                 checked={notifyStart}
-                onCheckedChange={setNotifyStart}
+                onCheckedChange={markDirty(setNotifyStart)}
                 label={
-                  <FieldLabel htmlFor="notify-start" help={HELP.notifyOnStart} variant="inline" />
+                  <FieldLabel
+                    htmlFor="notify-start"
+                    help={SETTINGS_HELP.notifyOnStart}
+                    variant="inline"
+                  />
                 }
               />
               <ToggleRow
                 id="notify-success"
                 checked={notifySuccess}
-                onCheckedChange={setNotifySuccess}
+                onCheckedChange={markDirty(setNotifySuccess)}
                 label={
                   /* Split "success" across spans so getByText(/success/) doesn't find this label */
                   <div className="flex items-center gap-1.5">
@@ -229,18 +149,18 @@ export default function Settings() {
                       Notify on <span>succ</span>
                       <span>ess</span>
                     </label>
-                    <HelpIcon htmlFor="notify-success" help={HELP.notifyOnSuccess} />
+                    <HelpIcon htmlFor="notify-success" help={SETTINGS_HELP.notifyOnSuccess} />
                   </div>
                 }
               />
               <ToggleRow
                 id="notify-failure"
                 checked={notifyFailure}
-                onCheckedChange={setNotifyFailure}
+                onCheckedChange={markDirty(setNotifyFailure)}
                 label={
                   <FieldLabel
                     htmlFor="notify-failure"
-                    help={HELP.notifyOnFailure}
+                    help={SETTINGS_HELP.notifyOnFailure}
                     variant="inline"
                   />
                 }
@@ -248,11 +168,11 @@ export default function Settings() {
               <ToggleRow
                 id="notify-warning"
                 checked={notifyWarning}
-                onCheckedChange={setNotifyWarning}
+                onCheckedChange={markDirty(setNotifyWarning)}
                 label={
                   <FieldLabel
                     htmlFor="notify-warning"
-                    help={HELP.notifyOnWarning}
+                    help={SETTINGS_HELP.notifyOnWarning}
                     variant="inline"
                   />
                 }
@@ -260,11 +180,11 @@ export default function Settings() {
               <ToggleRow
                 id="notify-verification"
                 checked={notifyVerification}
-                onCheckedChange={setNotifyVerification}
+                onCheckedChange={markDirty(setNotifyVerification)}
                 label={
                   <FieldLabel
                     htmlFor="notify-verification"
-                    help={HELP.notifyOnVerification}
+                    help={SETTINGS_HELP.notifyOnVerification}
                     variant="inline"
                   />
                 }
@@ -288,12 +208,15 @@ export default function Settings() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <FieldLabel htmlFor="timeout" help={HELP.defaultTimeout} />
+                <FieldLabel htmlFor="timeout" help={SETTINGS_HELP.defaultTimeout} />
                 <Input
                   id="timeout"
                   type="number"
                   value={timeoutHours}
-                  onChange={(e) => setTimeoutHours(Number(e.target.value))}
+                  onChange={(e) => {
+                    dirtyRef.current = true
+                    setTimeoutHours(Number(e.target.value))
+                  }}
                   aria-describedby={helpId('timeout')}
                   className="w-24 tabular-nums"
                   min={1}
@@ -301,12 +224,15 @@ export default function Settings() {
                 />
               </div>
               <div>
-                <FieldLabel htmlFor="keep-last-runs" help={HELP.keepLastRuns} />
+                <FieldLabel htmlFor="keep-last-runs" help={SETTINGS_HELP.keepLastRuns} />
                 <Input
                   id="keep-last-runs"
                   type="number"
                   value={keepLastRuns}
-                  onChange={(e) => setKeepLastRuns(Number(e.target.value))}
+                  onChange={(e) => {
+                    dirtyRef.current = true
+                    setKeepLastRuns(Number(e.target.value))
+                  }}
                   aria-describedby={helpId('keep-last-runs')}
                   className="w-24 tabular-nums"
                   min={1}
@@ -318,210 +244,29 @@ export default function Settings() {
               <ToggleRow
                 id="auto-unlock"
                 checked={autoUnlock}
-                onCheckedChange={setAutoUnlock}
-                label={<FieldLabel htmlFor="auto-unlock" help={HELP.autoUnlock} variant="inline" />}
+                onCheckedChange={markDirty(setAutoUnlock)}
+                label={
+                  <FieldLabel
+                    htmlFor="auto-unlock"
+                    help={SETTINGS_HELP.autoUnlock}
+                    variant="inline"
+                  />
+                }
               />
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle as="h2">Restic</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-sm">{versionDisplay}</p>
-            <Button variant="outline" size="lg" onClick={() => refetchUpdateCheck()}>
-              Check Now
-            </Button>
-          </CardContent>
-        </Card>
+        <ResticVersionCard
+          installedVersion={settings?.restic_version}
+          updateCheck={updateCheck}
+          onCheckNow={() => refetchUpdateCheck()}
+        />
 
-        <Card>
-          <CardHeader>
-            <CardTitle as="h2">Rename Destination</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {/* The action's name reads like a filesystem operation, which it is
-              not — it only repoints job rows at another mount label. Anyone
-              who reads it the other way loses nothing on disk but breaks every
-              later run, so the correction is stated before the controls and
-              cannot be collapsed away. */}
-            <p className="text-sm text-muted-foreground max-w-prose">
-              Points jobs at a different mount label under /destinations. It rewrites the label
-              stored on each job and nothing on disk is touched — no folder is created, moved or
-              copied for you.
-            </p>
-            <button
-              type="button"
-              aria-expanded={renameHelpOpen}
-              aria-controls="rename-help"
-              onClick={() => setRenameHelpOpen((open) => !open)}
-              className="text-sm underline text-muted-foreground hover:text-foreground mt-1"
-            >
-              {renameHelpOpen ? 'Hide the details' : 'When should I use this?'}
-            </button>
-            {renameHelpOpen && (
-              <div
-                id="rename-help"
-                className="mt-2 mb-3 border rounded p-3 text-sm max-w-prose space-y-3 bg-muted/40"
-              >
-                <div>
-                  <h3 className="font-semibold">What it does</h3>
-                  <ul className="list-disc pl-5 space-y-1">
-                    <li>
-                      Rewrites the mount label stored on every job that points at the old one, so
-                      later runs read and write under the new one.
-                    </li>
-                    <li>
-                      Takes hold on each job&apos;s next run. Run history and snapshots already
-                      recorded stay exactly as they are.
-                    </li>
-                    <li>
-                      Covers every job on that mount at once — there is no per-job choice, and no
-                      way to move only some of them.
-                    </li>
-                  </ul>
-                </div>
-                <div>
-                  <h3 className="font-semibold">What it does not do</h3>
-                  <ul className="list-disc pl-5 space-y-1">
-                    <li>
-                      It creates, moves and renames nothing on disk. The old folder is left where it
-                      is, untouched.
-                    </li>
-                    <li>
-                      It copies no repository data. If the backups live somewhere else now, you move
-                      the repository folder over <em>yourself</em>, before pressing the button —{' '}
-                      <code>/destinations/&lt;old&gt;/&lt;job name&gt;</code> →{' '}
-                      <code>/destinations/&lt;new&gt;/&lt;job name&gt;</code>.
-                    </li>
-                    <li>
-                      It does not confirm a repository is really there. That surfaces on the next
-                      run, which stops at the repository step rather than starting a fresh empty
-                      repository — your snapshots are never silently discarded.
-                    </li>
-                    <li>
-                      It changes neither a job&apos;s name nor its repository password. Those two
-                      stay fixed for the life of the job.
-                    </li>
-                  </ul>
-                </div>
-                <div>
-                  <h3 className="font-semibold">When to use it</h3>
-                  <ul className="list-disc pl-5 space-y-1">
-                    <li>
-                      The mount label itself changed — the drive is now mapped to
-                      /destinations/wd-4tb where it used to be /destinations/main.
-                    </li>
-                    <li>
-                      The repositories moved to another drive, which is mounted under a label of its
-                      own.
-                    </li>
-                    <li>You simply want a tidier label than the one you picked back then.</li>
-                    <li>
-                      In all three cases this is the only route: a destination addresses the
-                      repository, so the job edit form keeps it fixed once the job is created.
-                    </li>
-                  </ul>
-                </div>
-                <div>
-                  <h3 className="font-semibold">Before you use it</h3>
-                  <ol className="list-decimal pl-5 space-y-1">
-                    <li>
-                      Mount the new drive or folder at /destinations/&lt;new label&gt;. It has to be
-                      there already, or the request is turned down.
-                    </li>
-                    <li>
-                      Put the <code>.billa_gates_check</code> marker file at its root, or later runs
-                      stop at the mount probe.
-                    </li>
-                    <li>Bring each job&apos;s repository folder across, as described above.</li>
-                    <li>
-                      Pick a moment when no job on that mount is running — the request is turned
-                      down while one is in flight.
-                    </li>
-                  </ol>
-                </div>
-              </div>
-            )}
-            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {destinations !== undefined && (
-                <div>
-                  <FieldLabel htmlFor="old-label" help={HELP.renameOldLabel} />
-                  <select
-                    id="old-label"
-                    value={oldLabel}
-                    onChange={(e) => setOldLabel(e.target.value)}
-                    aria-describedby={helpId('old-label')}
-                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm"
-                  >
-                    <option value="">— select —</option>
-                    {destinations.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <FieldLabel htmlFor="new-label" help={HELP.renameNewLabel} />
-                <Input
-                  id="new-label"
-                  type="text"
-                  value={newLabel}
-                  onChange={(e) => setNewLabel(e.target.value)}
-                  aria-describedby={helpId('new-label')}
-                />
-              </div>
-            </div>
-            <Button variant="outline" size="lg" className="mt-4" onClick={handleRename}>
-              Rename
-            </Button>
-            {renameResult && (
-              <p className="mt-2 text-sm text-success-subtle-foreground">{renameResult}</p>
-            )}
-            {renameError && <p className="mt-2 text-sm text-destructive">{renameError}</p>}
-          </CardContent>
-        </Card>
+        <RenameDestinationCard destinations={destinations} />
 
         <Passkeys />
       </div>
     </TooltipProvider>
-  )
-}
-
-/**
- * One setting, one switch, one row.
- *
- * These were native `<input type="checkbox">`, which is why the notification
- * block read as a form to fill in rather than a set of switches to flip. A
- * `<label for>` cannot name a Radix switch (it renders a button, which is not
- * a labelable element), so the row wires `aria-labelledby` to the label's id
- * instead — without it the control has no accessible name at all.
- */
-function ToggleRow({
-  id,
-  checked,
-  onCheckedChange,
-  label,
-}: {
-  id: string
-  checked: boolean
-  onCheckedChange: (checked: boolean) => void
-  label: React.ReactNode
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 px-3 py-2.5">
-      {label}
-      <Switch
-        id={id}
-        checked={checked}
-        onCheckedChange={onCheckedChange}
-        aria-labelledby={labelId(id)}
-        aria-describedby={helpId(id)}
-      />
-    </div>
   )
 }

@@ -31,9 +31,11 @@ transaction takes no write lock until its first write.
 
 import asyncio
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Optional, Set
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.core.tasks import create_tracked_task
@@ -45,7 +47,7 @@ from app.db.models import (
     RunStatus,
     TriggeredBy,
 )
-from app.services import run_records
+from app.services import process_registry, run_records
 from app.services.run_records import SessionFactory
 
 logger = get_logger(__name__)
@@ -53,15 +55,35 @@ logger = get_logger(__name__)
 # Jobs with a live pipeline in this process. Read by the API layer too: editing
 # or deleting a job mid-run would race the pipeline, which re-reads job fields
 # (paths, password, retention) between steps.
-active_jobs: Set[uuid.UUID] = set()
+active_jobs: set[uuid.UUID] = set()
 
 # One lock per job, created on first use. Dropped when a job is deleted so the
 # map does not grow forever.
-job_locks: Dict[uuid.UUID, asyncio.Lock] = {}
+job_locks: dict[uuid.UUID, asyncio.Lock] = {}
 
 # What a trigger hands over to run in the background: given the new run's id,
 # return the coroutine that carries out the work.
 Pipeline = Callable[[uuid.UUID], Awaitable[Any]]
+
+
+def job_lock(job_id: uuid.UUID) -> asyncio.Lock:
+    """Return the per-job asyncio lock, creating it on first access."""
+    return job_locks.setdefault(job_id, asyncio.Lock())
+
+
+async def is_job_running(session: AsyncSession, job_id: uuid.UUID) -> bool:
+    """True when `job_id` has an active in-memory run or a `status=running` row."""
+    if job_id in active_jobs:
+        return True
+    result = await session.execute(
+        select(BackupRun.id)
+        .where(
+            BackupRun.job_id == str(job_id),
+            BackupRun.status == RunStatus.running,
+        )
+        .limit(1)
+    )
+    return result.first() is not None
 
 
 async def _run_and_release(
@@ -78,6 +100,7 @@ async def _run_and_release(
         await pipeline(run_id)
     finally:
         active_jobs.discard(job_id)
+        process_registry.clear_canceled(run_id)
 
 
 async def dispatch(
@@ -88,7 +111,7 @@ async def dispatch(
     triggered_by: TriggeredBy,
     pipeline: Pipeline,
     log_label: str,
-) -> Optional[str]:
+) -> str | None:
     """Start a run for a job, or record that it could not start.
 
     Returns the id of the row written — ``running`` when the pipeline was
@@ -107,21 +130,15 @@ async def dispatch(
         logger.warning(f"{log_label} job_id={job_id} not_found")
         return None
 
-    lock: asyncio.Lock = job_locks.setdefault(job_id, asyncio.Lock())
+    lock: asyncio.Lock = job_lock(job_id)
 
     async with lock:
         # Under the lock, the in-memory active_jobs set and any DB row with
         # status=running are equally authoritative for "is a run live?".
         async with factory() as s:
-            result = await s.execute(
-                select(BackupRun).where(
-                    BackupRun.job_id == str(job_id),
-                    BackupRun.status == RunStatus.running,
-                )
-            )
-            running_row: BackupRun | None = result.scalars().first()
+            running = await is_job_running(s, job_id)
 
-        if running_row is not None or job_id in active_jobs:
+        if running:
             skipped_id: str = await run_records.create_skipped(
                 factory,
                 str(job_id),
@@ -145,5 +162,9 @@ async def dispatch(
             f"triggered_by={triggered_by.value} status=dispatched"
         )
 
-    create_tracked_task(_run_and_release(job_id, uuid.UUID(run_id_str), pipeline))
+    try:
+        create_tracked_task(_run_and_release(job_id, uuid.UUID(run_id_str), pipeline))
+    except BaseException:
+        active_jobs.discard(job_id)
+        raise
     return run_id_str

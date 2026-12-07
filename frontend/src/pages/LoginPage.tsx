@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import * as api from '@/lib/api'
-import { safeReturnPath, setTabToken } from '@/lib/auth'
+import { applyAuthSession, safeReturnPath } from '@/lib/auth'
 import {
   PasskeyCancelledError,
   getBrowserPasskey,
@@ -18,6 +18,8 @@ import {
   signalUnknownPasskey,
   usePasskeySupported,
 } from '@/lib/passkeys'
+import { queryKeys } from '@/lib/queryKeys'
+import { getErrorStatus } from '@/lib/utils'
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -33,13 +35,14 @@ export default function LoginPage() {
 
   const abortRef = useRef<AbortController | null>(null)
   const autoTriggeredRef = useRef(false)
+  const formPendingRef = useRef(false)
 
   const locationState = location.state as { from?: unknown; loggedOut?: unknown } | null
   const returnTo = safeReturnPath(locationState?.from)
   const justLoggedOut = locationState?.loggedOut === true
 
   const { data: authState } = useQuery({
-    queryKey: ['authState'],
+    queryKey: queryKeys.authState,
     queryFn: api.getAuthState,
     retry: false,
   })
@@ -63,20 +66,13 @@ export default function LoginPage() {
       const result = await api.passkeyLoginFinish(credential)
       if (controller.signal.aborted) return
       setDevicePasskeyPreferred(true)
-      setTabToken(result.tab_token)
-      queryClient.setQueryData(['authState'], {
-        setup_required: false,
-        logged_in: true,
-        has_passkeys: result.has_passkeys,
-        idle_timeout_seconds: result.idle_timeout_seconds,
-        expires_at: result.expires_at,
-      })
+      applyAuthSession(queryClient, result)
       navigate(returnTo, { replace: true })
     } catch (err: unknown) {
       if (controller.signal.aborted || err instanceof PasskeyCancelledError) {
         return
       }
-      const status = (err as { status?: number } | null)?.status
+      const status = getErrorStatus(err)
       if (status === 404 && rpId && credentialId) {
         setDevicePasskeyPreferred(false)
         void signalUnknownPasskey(rpId, credentialId)
@@ -152,6 +148,8 @@ export default function LoginPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    if (formPendingRef.current) return
+    formPendingRef.current = true
     autoTriggeredRef.current = true
     abortRef.current?.abort()
     abortRef.current = null
@@ -160,18 +158,12 @@ export default function LoginPage() {
     setFormPending(true)
     try {
       const result = await api.login(password, totpCode.trim())
-      setTabToken(result.tab_token)
-      queryClient.setQueryData(['authState'], {
-        setup_required: false,
-        logged_in: true,
-        has_passkeys: result.has_passkeys,
-        idle_timeout_seconds: result.idle_timeout_seconds,
-        expires_at: result.expires_at,
-      })
+      applyAuthSession(queryClient, result)
       navigate(returnTo, { replace: true })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Sign in failed.')
     } finally {
+      formPendingRef.current = false
       setFormPending(false)
     }
   }

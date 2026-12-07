@@ -242,3 +242,36 @@ async def test_remove_repository_uses_a_worker_thread(tmp_path):
 
     offloaded = [call.args for call in to_thread.await_args_list]
     assert (shutil.rmtree, os.path.normpath(str(repo))) in offloaded
+
+
+async def test_remove_repository_fails_closed_when_probe_times_out(tmp_path):
+    """A hung destination probe must raise RepositoryError instead of falsely
+    reporting the repository as absent."""
+    import time as _time
+
+    repo = _make_repo(tmp_path)
+
+    def hung_isdir(_path: str) -> bool:
+        _time.sleep(0.5)
+        return True
+
+    with (
+        patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)),
+        patch("app.core.fs.FS_PROBE_TIMEOUT_SECONDS", 0.05),
+        patch("app.services.repository.os.path.isdir", side_effect=hung_isdir),
+    ):
+        with pytest.raises(RepositoryError, match="timed out"):
+            await remove_repository(str(repo))
+
+
+async def test_remove_repository_wraps_rmtree_oserror(tmp_path):
+    repo = _make_repo(tmp_path)
+    with (
+        patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)),
+        patch(
+            "app.services.repository.shutil.rmtree",
+            side_effect=PermissionError("read-only filesystem"),
+        ),
+    ):
+        with pytest.raises(RepositoryError, match="read-only filesystem"):
+            await remove_repository(str(repo))

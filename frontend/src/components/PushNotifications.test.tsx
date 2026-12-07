@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import PushNotifications from './PushNotifications'
 import * as api from '../lib/api'
 import * as pushLib from '../lib/push'
-import { renderWithProviders, screen, userEvent, waitFor } from '../test/utils'
+import { act, renderWithProviders, screen, userEvent, waitFor } from '../test/utils'
 
 vi.mock('../lib/api')
 vi.mock('../lib/push', async () => {
@@ -75,6 +75,37 @@ describe('PushNotifications', () => {
     await user.click(screen.getByRole('button', { name: /remove pixel 10 pro/i }))
     await waitFor(() => {
       expect(api.deletePushSubscription).toHaveBeenCalledWith(1)
+    })
+  })
+
+  it('ignores rapid double-click on Remove while deletePushSubscription is in flight', async () => {
+    vi.mocked(api.getPushState).mockResolvedValue({
+      vapid_public_key: 'BTestVapidKey',
+      subscriptions: [
+        {
+          id: 9,
+          endpoint_hash: 'hash-dev9',
+          label: 'Pixel 10 Pro',
+          created_at: '2026-12-03T10:00:00Z',
+        },
+      ],
+    })
+    let resolveDelete!: () => void
+    vi.mocked(api.deletePushSubscription).mockImplementation(
+      () => new Promise<void>((res) => (resolveDelete = res))
+    )
+
+    const user = userEvent.setup()
+    renderWithProviders(<PushNotifications />)
+    const removeBtn = await screen.findByRole('button', { name: /remove pixel 10 pro/i })
+
+    await user.click(removeBtn)
+    await user.click(removeBtn)
+    expect(api.deletePushSubscription).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveDelete()
+      await Promise.resolve()
     })
   })
 })

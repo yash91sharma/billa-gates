@@ -61,6 +61,40 @@ export interface BackupJob {
   last_run: RunSummary | null
 }
 
+export interface JobCreatePayload {
+  name: string
+  source_label: string
+  destination_label: string
+  restic_password?: string
+  enabled?: boolean
+  schedule_type?: ScheduleType
+  schedule_value?: string
+  retain_keep_last?: number | null
+  retain_keep_hourly?: number | null
+  retain_keep_daily?: number | null
+  retain_keep_weekly?: number | null
+  retain_keep_monthly?: number | null
+  retain_keep_yearly?: number | null
+  retain_keep_within?: string | null
+  retain_keep_within_hourly?: string | null
+  retain_keep_within_daily?: string | null
+  retain_keep_within_weekly?: string | null
+  retain_keep_within_monthly?: string | null
+  retain_keep_within_yearly?: string | null
+  exclude_patterns?: string[] | null
+  exclude_caches?: boolean
+  exclude_if_present?: string[] | null
+  one_file_system?: boolean
+  no_scan?: boolean
+  tags?: string[] | null
+  compression?: CompressionMode | null
+  pack_size?: number | null
+  read_concurrency?: number | null
+  timeout_hours?: number | null
+}
+
+export type JobUpdatePayload = Partial<JobCreatePayload>
+
 export interface BackupRun {
   id: string
   job_id: string
@@ -195,6 +229,8 @@ export interface AppSettings {
   auto_unlock: boolean
   metadata_timeout_seconds: number
 }
+
+export type SettingsUpdatePayload = Partial<Omit<AppSettings, 'id' | 'restic_version'>>
 
 export interface PushSubscriptionItem {
   id: number

@@ -2211,9 +2211,11 @@ async def test_step9_snapshot_listing_cache_invalidated_after_successful_backup(
         s.add(run)
         await s.commit()
 
-    # Seed the cache so we can observe it being cleared.
-    snapshot_listing._cache["/destinations/fake"] = ([{"sentinel": True}], 9e9)
-    assert snapshot_listing._cache, "test setup failed: cache should be seeded"
+    # Seed both this job's repo and an unrelated repo in the cache.
+    repo_path = "/destinations/main/Test Job"
+    other_repo = "/destinations/other/keep"
+    snapshot_listing._cache[repo_path] = ([{"sentinel": True}], 9e9)
+    snapshot_listing._cache[other_repo] = ([{"keep": True}], 9e9)
 
     with (
         patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
@@ -2226,9 +2228,9 @@ async def test_step9_snapshot_listing_cache_invalidated_after_successful_backup(
     ):
         await run_backup(JOB_ID, uuid.UUID(run_id))
 
-    # Successful run must have invalidated every cache entry so the
-    # /jobs/{id}/snapshots endpoint will hit restic on the next request.
-    assert snapshot_listing._cache == {}
+    # Successful run invalidates this job's repo cache without evicting other repos.
+    assert repo_path not in snapshot_listing._cache
+    assert other_repo in snapshot_listing._cache
     # The snapshot_id link from run to restic snapshot lives on BackupRun,
     # not in a separate table.
     run_obj = await _get_run(engine, run_id)
@@ -5599,3 +5601,44 @@ async def test_a_retention_that_could_not_remove_snapshots_says_so(engine):
         "that is what exit 3 means to `backup`, not to `forget`"
     )
     assert "snapshot was still written" not in output
+
+
+async def test_rc11_retry_passes_on_output_progress_callback(engine):
+    """When restic backup exits 11 (stale lock) and retries after unlock, the
+    retry must also receive on_output so live progress stays visible."""
+    from app.db.models import BackupRun, RunStatus, TriggeredBy
+
+    await _setup_job(engine)
+    run_id = str(uuid.uuid4())
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as s:
+        s.add(
+            BackupRun(
+                id=run_id,
+                job_id=str(JOB_ID),
+                status=RunStatus.running,
+                triggered_by=TriggeredBy.manual,
+                started_at=datetime.now(timezone.utc),
+            )
+        )
+        await s.commit()
+
+    seen_callbacks: list[object] = []
+
+    async def fake_backup(*args, **kwargs):
+        seen_callbacks.append(kwargs.get("on_output"))
+        if len(seen_callbacks) == 1:
+            return (11, "", "repository is already locked", None)
+        return (0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY)
+
+    with (
+        patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
+        patch("app.services.restic.restic_unlock", return_value=(0, "", "")),
+        patch("app.services.restic.restic_backup", side_effect=fake_backup),
+        patch("app.services.run_notifications.send_all"),
+    ):
+        await run_backup(JOB_ID, uuid.UUID(run_id))
+
+    assert len(seen_callbacks) == 2
+    assert seen_callbacks[0] is not None
+    assert seen_callbacks[1] is not None

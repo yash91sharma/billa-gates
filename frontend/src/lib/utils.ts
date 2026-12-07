@@ -5,6 +5,37 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** Typed error thrown for non-2xx API responses. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly data: unknown
+
+  constructor(message: string, status: number, data: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.data = data
+  }
+}
+
+export function isApiError(err: unknown): err is ApiError {
+  return err instanceof ApiError
+}
+
+/** Extract an HTTP status code from an ApiError or error-like object. */
+export function getErrorStatus(err: unknown): number | undefined {
+  if (err instanceof ApiError) return err.status
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'status' in err &&
+    typeof (err as { status?: unknown }).status === 'number'
+  ) {
+    return (err as { status: number }).status
+  }
+  return undefined
+}
+
 export interface ConflictingJob {
   id: string
   name: string
@@ -81,4 +112,24 @@ export function formatBytes(bytes: number | null | undefined): string {
     return `${val % 1 === 0 ? val.toFixed(0) : val.toFixed(1)} KB`
   }
   return `${bytes} B`
+}
+
+/** Derive a friendly default label for the current browser/OS. */
+export function defaultDeviceLabel(userAgent?: string): string {
+  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  if (/android/i.test(ua)) return 'Android'
+  if (/iphone/i.test(ua)) return 'iPhone'
+  if (/ipad/i.test(ua)) return 'iPad'
+  if (/macintosh|mac os x/i.test(ua)) return 'macOS'
+  if (/windows/i.test(ua)) return 'Windows'
+  if (/linux/i.test(ua)) return 'Linux'
+  return 'This device'
+}
+
+/** Parse a base-10 integer from an optional form field, returning null if blank or invalid. */
+export function parseOptionalInt(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isNaN(parsed) ? null : parsed
 }

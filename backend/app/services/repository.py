@@ -23,7 +23,6 @@ import asyncio
 import os
 import shutil
 from enum import Enum
-from typing import Tuple
 
 from app.core import fs
 from app.core.logging import get_logger, log_call
@@ -49,6 +48,7 @@ PROVISION_TIMEOUT_SECONDS: int = 60
 # The marker file every restic repository has at its root. Used as proof of
 # "this really is a repo" before deleting anything.
 _REPO_MARKER = "config"
+_PROBE_TIMED_OUT = object()
 
 
 class RepositoryError(Exception):
@@ -97,7 +97,7 @@ async def probe_repository(
     repo_path: str,
     password: str,
     timeout_seconds: int = PROVISION_TIMEOUT_SECONDS,
-) -> Tuple[RepoProbe, str]:
+) -> tuple[RepoProbe, str]:
     """Classify what is at `repo_path`, returning (probe, stderr detail).
 
     Anything other than a clean rc=0/10/12 is reported as `unreachable` — a
@@ -120,7 +120,7 @@ async def ensure_repository(
     repo_path: str,
     password: str,
     timeout_seconds: int = PROVISION_TIMEOUT_SECONDS,
-) -> Tuple[RepoOutcome, str]:
+) -> tuple[RepoOutcome, str]:
     """Make `repo_path` a usable repository, returning (outcome, detail).
 
     Called once at job creation — never during a backup run. Initializing
@@ -183,17 +183,30 @@ async def remove_repository(repo_path: str) -> bool:
     """
     normalized = _assert_safe_repo_path(repo_path)
 
-    if not await fs.run_probe(os.path.isdir, normalized, default=False):
+    exists = await fs.run_probe(os.path.isdir, normalized, default=_PROBE_TIMED_OUT)
+    if exists is _PROBE_TIMED_OUT:
+        raise RepositoryError(
+            f"refusing to delete '{repo_path}': filesystem probe timed out"
+        )
+    if not exists:
         logger.info("repo=%s absent, nothing to remove", normalized)
         return False
 
     marker = os.path.join(normalized, _REPO_MARKER)
-    if not await fs.run_probe(os.path.isfile, marker, default=False):
+    has_marker = await fs.run_probe(os.path.isfile, marker, default=_PROBE_TIMED_OUT)
+    if has_marker is _PROBE_TIMED_OUT:
+        raise RepositoryError(
+            f"refusing to delete '{repo_path}': filesystem probe timed out"
+        )
+    if not has_marker:
         raise RepositoryError(
             f"refusing to delete '{repo_path}': not a restic repository "
             f"(no '{_REPO_MARKER}' file at its root)"
         )
 
-    await asyncio.to_thread(shutil.rmtree, normalized)
+    try:
+        await asyncio.to_thread(shutil.rmtree, normalized)
+    except OSError as exc:
+        raise RepositoryError(f"failed to delete '{repo_path}': {exc}") from exc
     logger.info("repo=%s removed", normalized)
     return True

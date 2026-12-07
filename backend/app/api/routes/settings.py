@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_session
@@ -35,36 +36,24 @@ async def _get_or_create_settings(session: AsyncSession) -> AppSettings:
             default_job_timeout_hours=24,
         )
         session.add(settings)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            settings = await session.get(AppSettings, 1)
+            if settings is None:
+                raise
     return settings
-
-
-@log_call
-def _settings_response(settings: AppSettings) -> dict[str, object]:
-    """Build a SettingsResponse dict."""
-    return {
-        "id": settings.id,
-        "notify_on_start": settings.notify_on_start,
-        "notify_on_success": settings.notify_on_success,
-        "notify_on_failure": settings.notify_on_failure,
-        "notify_on_warning": settings.notify_on_warning,
-        "notify_on_verification": settings.notify_on_verification,
-        "default_job_timeout_hours": settings.default_job_timeout_hours,
-        "keep_last_runs": settings.keep_last_runs,
-        "auto_unlock": settings.auto_unlock,
-        "metadata_timeout_seconds": settings.metadata_timeout_seconds,
-        "restic_version": settings.restic_version,
-    }
 
 
 @router.get("/settings", response_model=SettingsResponse)
 @log_call
 async def get_settings(
     session: AsyncSession = Depends(get_session),
-) -> dict[str, object]:
+) -> SettingsResponse:
     """Return the current AppSettings, creating the singleton row if needed."""
     settings = await _get_or_create_settings(session)
-    return _settings_response(settings)
+    return SettingsResponse.model_validate(settings)
 
 
 @router.put("/settings", response_model=SettingsResponse)
@@ -72,7 +61,7 @@ async def get_settings(
 async def update_settings(
     body: SettingsUpdate,
     session: AsyncSession = Depends(get_session),
-) -> dict[str, object]:
+) -> SettingsResponse:
     """Upsert AppSettings."""
     settings = await _get_or_create_settings(session)
 
@@ -92,7 +81,7 @@ async def update_settings(
         settings.default_job_timeout_hours,
         settings.keep_last_runs,
     )
-    return _settings_response(settings)
+    return SettingsResponse.model_validate(settings)
 
 
 @router.get("/settings/restic-update-check", response_model=ResticUpdateCheck)
@@ -135,15 +124,15 @@ async def health(session: AsyncSession = Depends(get_session)) -> HealthResponse
     """Return scheduler state, restic version, and DB liveness."""
     scheduler_running = scheduler_module.scheduler.running
 
+    restic_version: str | None = None
     try:
         await session.execute(text("SELECT 1"))
         db_ok = True
+        settings = await session.get(AppSettings, 1)
+        restic_version = settings.restic_version if settings else None
     except Exception as exc:
         logger.error("health db check failed: %s", exc)
         db_ok = False
-
-    settings = await session.get(AppSettings, 1)
-    restic_version = settings.restic_version if settings else None
 
     return HealthResponse(
         scheduler_running=scheduler_running,

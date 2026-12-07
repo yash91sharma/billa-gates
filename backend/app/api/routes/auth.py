@@ -1,11 +1,11 @@
 """Auth routes: state, first-time setup, login, and logout."""
 
+import asyncio
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import timezone
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import (
     AuthRuntimeDep,
@@ -15,7 +15,17 @@ from app.api.deps import (
     clear_browser_cookie,
     set_browser_cookie,
 )
-from app.api.routes.passkeys import (
+from app.api.schemas.auth import (
+    IDLE_TIMEOUT_SECONDS,
+    AuthSessionOut,
+    AuthState,
+    KeepaliveOut,
+    LoginIn,
+    SetupBeginIn,
+    SetupBeginOut,
+    SetupFinishIn,
+)
+from app.api.schemas.passkeys import (
     AuthenticationCredentialIn,
     PasskeyLoginOptionsOut,
 )
@@ -30,7 +40,7 @@ from app.auth.passkeys import (
     rp_id_from_host,
     webauthn_origin,
 )
-from app.auth.password import MIN_LENGTH, hash_password, verify_password
+from app.auth.password import hash_password, verify_password
 from app.auth.state import AuthRuntime
 from app.core import config as config_module
 from app.core.crypto import SecretKeyError, open_secret, seal_secret
@@ -39,55 +49,20 @@ from app.core.logging import get_logger, log_call
 logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-IDLE_TIMEOUT_SECONDS = int(sessions.MAX_IDLE.total_seconds())
 LOGIN_FAILED = "The password or the TOTP code is not correct"
 PASSKEY_LOGIN_FAILED = "Passkey login failed. Try again or use password and TOTP."
 
-
-class AuthState(BaseModel):
-    setup_required: bool
-    logged_in: bool
-    has_passkeys: bool = False
-    idle_timeout_seconds: int = IDLE_TIMEOUT_SECONDS
-    expires_at: datetime | None = None
-
-
-class AuthSessionOut(AuthState):
-    """Returned once on setup finish or login so the tab keeps `tab_token` in RAM."""
-
-    tab_token: str
-
-
-class KeepaliveOut(BaseModel):
-    expires_at: datetime
-    idle_timeout_seconds: int = IDLE_TIMEOUT_SECONDS
-
-
-class SetupBeginIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    token: str = Field(max_length=200)
-
-
-class SetupBeginOut(BaseModel):
-    totp_secret: str
-    otpauth_uri: str
-    qr_svg: str
-
-
-class SetupFinishIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    token: str = Field(max_length=200)
-    password: str = Field(min_length=MIN_LENGTH, max_length=1024)
-    totp_code: str = Field(max_length=16)
-
-
-class LoginIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    password: str = Field(max_length=1024)
-    totp_code: str = Field(max_length=16)
+__all__ = [
+    "IDLE_TIMEOUT_SECONDS",
+    "AuthSessionOut",
+    "AuthState",
+    "KeepaliveOut",
+    "LoginIn",
+    "SetupBeginIn",
+    "SetupBeginOut",
+    "SetupFinishIn",
+    "router",
+]
 
 
 def _too_many_attempts(retry_after: int) -> HTTPException:
@@ -212,9 +187,8 @@ async def setup_finish(
             raise HTTPException(status_code=400, detail="The TOTP code is not correct")
 
         stored_secret = seal_secret(secret, config_module.settings.bg_secret_key)
-        created = await create_admin(
-            factory, hash_password(body.password), stored_secret, step
-        )
+        password_hash = await asyncio.to_thread(hash_password, body.password)
+        created = await create_admin(factory, password_hash, stored_secret, step)
         if not created:
             raise HTTPException(status_code=409, detail="The admin is already set up")
         runtime.setup_token.use()
@@ -252,7 +226,9 @@ async def login(
             ) from None
 
         # Evaluate both checks so response timing never reveals which half failed.
-        password_ok = verify_password(admin.password_hash, body.password)
+        password_ok = await asyncio.to_thread(
+            verify_password, admin.password_hash, body.password
+        )
         step = totp.verify(totp_secret, body.totp_code, admin.last_totp_step)
         if not password_ok or step is None or not await use_totp_step(factory, step):
             runtime.login_limit.failure()

@@ -10,63 +10,66 @@ end-to-end debugging possible with ``grep "<request_id>" app.log``.
 """
 
 import contextvars
+import dataclasses
 import functools
 import inspect
 import logging
 import os
 import time
 import uuid
-from typing import (
-    Awaitable,
-    Callable,
-    Dict,
-    List,
-    Optional,
-    Set,
-    Tuple,
-    TypeVar,
-    cast,
-    overload,
-)
+from collections.abc import Callable
+from typing import TypeVar, cast, overload
 
 from pydantic import BaseModel
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 F = TypeVar("F", bound=Callable[..., object])
 
 # Names whose values are replaced with "***" wherever they appear in logged
-# data: dict keys, Pydantic model fields, keyword-argument names, and
-# positional-parameter names (the restic wrappers take the repo password as a
-# positional `password` argument; send_notification takes the ntfy token as
-# `token`).
+# data: dict keys, Pydantic model fields, dataclass fields, keyword-argument
+# names, and positional-parameter names (the restic wrappers take the repo
+# password as a positional `password` argument; send_notification takes the
+# ntfy token as `token`).
 #
 # RESTIC_PASSWORD is the same secret one layer down: the password reaches
 # restic as an environment variable, so the dict that carries it
 # (restic.build_restic_env_overrides) is logged both as a return value and as
 # an argument to restic_process.run_restic. Matching only `password` left the
 # key that decrypts every backup in the repository sitting in the DEBUG log.
-SENSITIVE_FIELDS: Set[str] = {
+SENSITIVE_FIELDS: set[str] = {
     "restic_password",
     "ntfy_token",
     "password",
     "token",
     "RESTIC_PASSWORD",
     "totp_secret",
+    "otpauth_uri",
+    "qr_svg",
     "secret_key",
     "bg_secret_key",
     "tab_token",
     "browser_token",
+    "session_token",
     "private_key",
+    "private_key_pem",
     "p256dh",
     "auth",
+    "authorization",
+    "cookie",
+    "set-cookie",
+    "x-bg-tab-token",
     "setup_token",
     "totp_code",
     "credential",
     "secret",
     "raw_key",
 }
+_SENSITIVE_FIELDS_LOWER: frozenset[str] = frozenset(k.lower() for k in SENSITIVE_FIELDS)
+
+
+def _is_sensitive_key(key: object) -> bool:
+    return isinstance(key, str) and key.lower() in _SENSITIVE_FIELDS_LOWER
+
 
 # Maximum repr length for logged return values; protects logs from being
 # flooded by large restic stdout blobs and similar.
@@ -82,12 +85,12 @@ def _truncate_repr(value: object) -> str:
 
 # Per-request ID populated by RequestLoggingMiddleware; readable anywhere in
 # the async call stack via get_request_id().
-_request_id_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+_request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "request_id", default=None
 )
 
 
-def get_request_id() -> Optional[str]:
+def get_request_id() -> str | None:
     """Return the current request's ID, or None if called outside a request."""
     return _request_id_var.get()
 
@@ -101,15 +104,15 @@ class RequestIdFilter(logging.Filter):
 
 
 @overload
-def sanitize(data: Dict[str, object]) -> Dict[str, object]: ...
+def sanitize(data: dict[str, object]) -> dict[str, object]: ...
 
 
 @overload
-def sanitize(data: List[object]) -> List[object]: ...
+def sanitize(data: list[object]) -> list[object]: ...
 
 
 @overload
-def sanitize(data: Tuple[object, ...]) -> Tuple[object, ...]: ...
+def sanitize(data: tuple[object, ...]) -> tuple[object, ...]: ...
 
 
 @overload
@@ -117,30 +120,32 @@ def sanitize(data: object) -> object: ...
 
 
 def sanitize(data: object) -> object:
-    """Recursively redact sensitive keys from dicts and Pydantic models;
-    leave other types unchanged."""
+    """Recursively redact sensitive keys from dicts, Pydantic models, and
+    dataclasses; leave other types unchanged."""
     if isinstance(data, BaseModel):
         # A model's repr prints every field (restic_password included), so it
         # must never reach a log line as-is. Dump to a dict and recurse —
         # the dict branch below applies the key redaction.
         return sanitize(data.model_dump())
+    if dataclasses.is_dataclass(data) and not isinstance(data, type):
+        # Dataclasses like VapidKeys print every field in repr() as well;
+        # extract fields directly rather than using asdict() so non-copyable
+        # attributes still redact safely.
+        return sanitize(
+            {f.name: getattr(data, f.name) for f in dataclasses.fields(data)}
+        )
     if isinstance(data, dict):
-        dict_data: Dict[str, object] = cast(Dict[str, object], data)
-        sanitized_items: List[Tuple[str, object]] = [
-            (k, "***" if k in SENSITIVE_FIELDS else sanitize(v))
+        dict_data = cast(dict[str, object], data)
+        return {
+            k: "***" if _is_sensitive_key(k) else sanitize(v)
             for k, v in dict_data.items()
-        ]
-        sanitized_dict: Dict[str, object] = dict(sanitized_items)
-        return sanitized_dict
+        }
     if isinstance(data, list):
-        list_data: List[object] = cast(List[object], data)
-        sanitized_list: List[object] = [sanitize(item) for item in list_data]
-        return sanitized_list
+        list_data = cast(list[object], data)
+        return [sanitize(item) for item in list_data]
     if isinstance(data, tuple):
-        tuple_data: Tuple[object, ...] = cast(Tuple[object, ...], data)
-        sanitized_tuple_items: List[object] = [sanitize(item) for item in tuple_data]
-        sanitized_tuple: Tuple[object, ...] = tuple(sanitized_tuple_items)
-        return sanitized_tuple
+        tuple_data = cast(tuple[object, ...], data)
+        return tuple(sanitize(item) for item in tuple_data)
     return data
 
 
@@ -149,7 +154,7 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 
 
-def _sensitive_positions(fn: Callable[..., object]) -> Set[int]:
+def _sensitive_positions(fn: Callable[..., object]) -> set[int]:
     """Positional indices of parameters whose *names* are sensitive.
 
     ``sanitize`` redacts by dict key, which covers kwargs — but the restic
@@ -168,13 +173,13 @@ def _sensitive_positions(fn: Callable[..., object]) -> Set[int]:
         for i, p in enumerate(params)
         if p.kind
         in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        and p.name in SENSITIVE_FIELDS
+        and _is_sensitive_key(p.name)
     }
 
 
 def _redact_positional(
-    args: Tuple[object, ...], sensitive_positions: Set[int]
-) -> Tuple[object, ...]:
+    args: tuple[object, ...], sensitive_positions: set[int]
+) -> tuple[object, ...]:
     """Replace sensitive positional argument values with "***"."""
     if not sensitive_positions:
         return args
@@ -192,7 +197,7 @@ def log_call(fn: F) -> F:
     ``password`` argument of every restic wrapper).
     """
     logger: logging.Logger = get_logger(fn.__module__)
-    sensitive_positions: Set[int] = _sensitive_positions(fn)
+    sensitive_positions: set[int] = _sensitive_positions(fn)
 
     if not inspect.iscoroutinefunction(fn):
 
@@ -287,9 +292,13 @@ def setup_logging() -> None:
     Idempotent and non-destructive: never removes external handlers (e.g.
     pytest's caplog handler) and never adds duplicate stream handlers.
     """
-    level_str: str = os.environ.get("LOG_LEVEL", "INFO").upper()
+    raw_level: str = os.environ.get("LOG_LEVEL", "INFO").strip().upper()
+    level_value: int | None = logging.getLevelNamesMapping().get(raw_level)
     root_logger = logging.getLogger()
-    root_logger.setLevel(level_str)
+    if level_value is None:
+        root_logger.setLevel(logging.INFO)
+    else:
+        root_logger.setLevel(level_value)
 
     has_our_handler: bool = any(
         getattr(h, _OUR_HANDLER_FLAG, False) for h in root_logger.handlers
@@ -303,6 +312,11 @@ def setup_logging() -> None:
 
     _install_request_id_factory()
 
+    if level_value is None:
+        get_logger(__name__).warning(
+            "invalid LOG_LEVEL=%r; falling back to INFO", raw_level
+        )
+
     # Suppress httpx/httpcore request logs below WARNING so outbound push URLs
     # and Authorization headers never leak into INFO/DEBUG logs.
     http_level = max(logging.WARNING, root_logger.level)
@@ -310,8 +324,9 @@ def setup_logging() -> None:
         logging.getLogger(name).setLevel(http_level)
 
 
-class RequestLoggingMiddleware(BaseHTTPMiddleware):
-    """Log every HTTP request with method, path, response status, and duration.
+class RequestLoggingMiddleware:
+    """Pure ASGI middleware that logs every HTTP request with method, path,
+    response status, and duration.
 
     Generates a 12-character hex request ID per request, stores it in the
     ``_request_id_var`` ContextVar so every log line emitted while handling
@@ -325,26 +340,39 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     route handler already logs the sanitized Pydantic body parameter.
     """
 
-    async def dispatch(
-        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         request_id: str = uuid.uuid4().hex[:12]
         token = _request_id_var.set(request_id)
         logger: logging.Logger = get_logger(__name__)
-        method: str = request.method
-        path: str = request.url.path
+        method: str = str(scope.get("method", ""))
+        path: str = str(scope.get("path", ""))
         start: float = time.perf_counter()
+        status_code: int | None = None
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+            await send(message)
+
         logger.info("→ %s %s", method, path)
         try:
-            response: Response = await call_next(request)
-            duration_ms: int = int((time.perf_counter() - start) * 1000)
-            logger.info(
-                "← %s %s status=%d duration_ms=%d",
-                method,
-                path,
-                response.status_code,
-                duration_ms,
-            )
-            return response
+            await self.app(scope, receive, send_wrapper)
+            if status_code is not None:
+                duration_ms: int = int((time.perf_counter() - start) * 1000)
+                logger.info(
+                    "← %s %s status=%d duration_ms=%d",
+                    method,
+                    path,
+                    status_code,
+                    duration_ms,
+                )
         finally:
             _request_id_var.reset(token)

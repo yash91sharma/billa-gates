@@ -3,10 +3,10 @@ import { ChevronDown, HardDrive, RefreshCw } from 'lucide-react'
 import CapacityBar from '../components/CapacityBar'
 import EmptyState from '../components/EmptyState'
 import PageHeader from '../components/PageHeader'
+import TableSkeleton from '../components/TableSkeleton'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
-import { Skeleton } from '../components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -16,11 +16,11 @@ import {
   TableRow,
 } from '../components/ui/table'
 import * as api from '../lib/api'
+import { queryKeys } from '../lib/queryKeys'
 import type { DestinationUsage } from '../lib/types'
 import { formatCapacity } from '../lib/utils'
 
 const COLUMN_COUNT = 6
-const QUERY_KEY = ['destinationUsage']
 
 const NOTE_CLASS = 'text-xs text-muted-foreground'
 const FLAG_CLASS =
@@ -80,7 +80,7 @@ export default function Destinations() {
   const queryClient = useQueryClient()
 
   const { data, error, isPending } = useQuery({
-    queryKey: QUERY_KEY,
+    queryKey: queryKeys.destinationUsage,
     queryFn: () => api.getDestinationUsage(),
     refetchOnWindowFocus: true,
   })
@@ -90,7 +90,7 @@ export default function Destinations() {
   // page renders from.
   const refresh = useMutation({
     mutationFn: () => api.getDestinationUsage(true),
-    onSuccess: (fresh) => queryClient.setQueryData(QUERY_KEY, fresh),
+    onSuccess: (fresh) => queryClient.setQueryData(queryKeys.destinationUsage, fresh),
   })
 
   const destinations = data?.destinations ?? []
@@ -190,7 +190,7 @@ export default function Destinations() {
           </div>
 
           {isPending ? (
-            <DestinationsTableSkeleton />
+            <TableSkeleton columns={COLUMN_COUNT} />
           ) : destinations.length > 0 ? (
             <Table>
               <TableHeader>
@@ -265,38 +265,5 @@ export default function Destinations() {
         </CardContent>
       </Card>
     </>
-  )
-}
-
-/**
- * Shown while the first read is in flight. Shaped like the real table, because
- * this page has to reach four drives — one of them possibly a sleeping USB disk
- * or a NAS — and a blank frame for that long reads as "no destinations", which
- * in a backup tool is the more alarming reading.
- */
-function DestinationsTableSkeleton() {
-  return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {Array.from({ length: COLUMN_COUNT }).map((_, i) => (
-            <TableHead key={i}>
-              <Skeleton className="h-3 w-16" />
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {Array.from({ length: 3 }).map((_, row) => (
-          <TableRow key={row}>
-            {Array.from({ length: COLUMN_COUNT }).map((_, col) => (
-              <TableCell key={col}>
-                <Skeleton className="h-4 w-full max-w-28" />
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
   )
 }

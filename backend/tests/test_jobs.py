@@ -2155,3 +2155,180 @@ async def test_delete_job_keeps_job_when_repository_removal_fails(client):
     assert resp.status_code == 422
     still_there = await client.get(f"/api/jobs/{created['id']}")
     assert still_there.status_code == 200
+
+
+async def test_delete_job_rejects_db_running_row_with_409(client, db_session):
+    from app.db.models import RunStatus
+    from tests.conftest import make_run_row
+
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+
+    make_run_row(db_session, created["id"], status=RunStatus.running, finished_at=None)
+    await db_session.commit()
+
+    resp = await client.delete(f"/api/jobs/{created['id']}")
+    assert resp.status_code == 409
+
+
+async def test_unlock_job_rejects_db_running_row_with_409(client, db_session):
+    from app.db.models import RunStatus
+    from tests.conftest import make_run_row
+
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+
+    make_run_row(db_session, created["id"], status=RunStatus.running, finished_at=None)
+    await db_session.commit()
+
+    resp = await client.post(f"/api/jobs/{created['id']}/unlock")
+    assert resp.status_code == 409
+
+
+async def test_update_job_checks_source_sentinel_when_source_label_changes(client):
+    with patch("os.path.isdir", return_value=True):
+        created = (
+            await client.post(
+                "/api/jobs", json=make_job_payload(source_label="documents")
+            )
+        ).json()
+
+    with (
+        patch("os.path.isdir", return_value=True),
+        patch("app.services.backup_runner.check_mount_file_exists", return_value=False),
+    ):
+        resp = await client.put(
+            f"/api/jobs/{created['id']}",
+            json={"source_label": "detached_source"},
+        )
+    assert resp.status_code == 422
+    assert "sentinel" in resp.json()["detail"].lower()
+
+
+async def test_list_job_snapshots_sorts_by_parsed_utc_timestamp_across_offsets(client):
+    """Snapshots across different timezone offsets (e.g. DST change) must be
+    sorted chronologically, not lexicographically by raw ISO string."""
+    from unittest.mock import AsyncMock
+
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+
+    # 10:00-04:00 is 14:00Z (newer than 12:00Z), even though "10:00" < "12:00".
+    fake_snaps = [
+        {
+            "snapshot_id": "a" * 64,
+            "snapshot_time": "2026-05-01T12:00:00Z",
+            "hostname": "host",
+            "paths": ["/sources/documents"],
+            "tags": None,
+            "size_bytes": None,
+        },
+        {
+            "snapshot_id": "b" * 64,
+            "snapshot_time": "2026-05-01T10:00:00-04:00",
+            "hostname": "host",
+            "paths": ["/sources/documents"],
+            "tags": None,
+            "size_bytes": None,
+        },
+    ]
+    with patch(
+        "app.services.snapshot_listing.list_snapshots",
+        new=AsyncMock(return_value=fake_snaps),
+    ):
+        resp = await client.get(f"/api/jobs/{created['id']}/snapshots")
+
+    assert resp.status_code == 200
+    ids = [s["snapshot_id"] for s in resp.json()]
+    assert ids == ["b" * 64, "a" * 64]
+
+
+async def test_create_job_converts_integrity_error_to_409(client):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    with (
+        patch("os.path.isdir", return_value=True),
+        patch.object(
+            AsyncSession,
+            "commit",
+            side_effect=IntegrityError("INSERT", {}, Exception("UNIQUE constraint")),
+        ),
+    ):
+        resp = await client.post("/api/jobs", json=make_job_payload())
+
+    assert resp.status_code == 409
+
+
+async def test_list_jobs_avoids_n_plus_one_queries(client, engine):
+    """GET /api/jobs must load each job's latest run in O(1) SQL queries rather
+    than issuing one SELECT per job."""
+    from datetime import timedelta
+
+    from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.db.models import BackupRun, RunStatus, TriggeredBy
+
+    job_ids: list[str] = []
+    with patch("os.path.isdir", return_value=True):
+        for i in range(5):
+            created = (
+                await client.post(
+                    "/api/jobs",
+                    json=make_job_payload(
+                        name=f"Job{i}", source_label=f"src{i}", destination_label="main"
+                    ),
+                )
+            ).json()
+            job_ids.append(created["id"])
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    newest_by_job: dict[str, str] = {}
+    async with factory() as s:
+        for idx, jid in enumerate(job_ids):
+            old_id = str(uuid.uuid4())
+            new_id = str(uuid.uuid4())
+            newest_by_job[jid] = new_id
+            s.add(
+                BackupRun(
+                    id=old_id,
+                    job_id=jid,
+                    status=RunStatus.failed,
+                    triggered_by=TriggeredBy.manual,
+                    started_at=now - timedelta(hours=2, minutes=idx),
+                    finished_at=now - timedelta(hours=2, minutes=idx),
+                )
+            )
+            s.add(
+                BackupRun(
+                    id=new_id,
+                    job_id=jid,
+                    status=RunStatus.success,
+                    triggered_by=TriggeredBy.scheduler,
+                    started_at=now - timedelta(minutes=idx),
+                    finished_at=now - timedelta(minutes=idx),
+                )
+            )
+        await s.commit()
+
+    statements: list[str] = []
+
+    def _on_execute(_conn, _cursor, statement, _params, _ctx, _executemany):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_execute)
+    try:
+        resp = await client.get("/api/jobs")
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_execute)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body) == 5
+    for job in body:
+        assert job["last_run"] is not None
+        assert job["last_run"]["id"] == newest_by_job[job["id"]]
+        assert job["last_run"]["status"] == "success"
+    assert len(statements) <= 2, f"Expected <=2 SQL queries, ran {len(statements)}"

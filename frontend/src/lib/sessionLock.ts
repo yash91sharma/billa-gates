@@ -55,6 +55,7 @@ export function useSessionLock(options?: SessionLockOptions) {
   useEffect(() => {
     if (!getTabToken()) return
 
+    let mounted = true
     lockingRef.current = false
     const now = Date.now()
     lastActivityRef.current = now
@@ -92,13 +93,15 @@ export function useSessionLock(options?: SessionLockOptions) {
       api
         .getAuthState()
         .then((state) => {
+          if (!mounted) return
           if (!state.logged_in) {
             lockNow(false)
-          } else {
+          } else if (!document.hidden) {
             setCoverVisible(false)
           }
         })
         .catch(() => {
+          if (!mounted) return
           lockNow(false)
         })
     }
@@ -151,6 +154,7 @@ export function useSessionLock(options?: SessionLockOptions) {
     window.addEventListener('pagehide', handlePageHide)
 
     return () => {
+      mounted = false
       window.clearInterval(interval)
       for (const evt of ACTIVITY_EVENTS) {
         window.removeEventListener(evt, handleActivity)

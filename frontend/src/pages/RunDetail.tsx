@@ -5,13 +5,15 @@ import type { ComponentType, ReactNode, SVGProps } from 'react'
 import { useParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import RunStatusBadge from '../components/RunStatusBadge'
-import { StopRunDialog } from './Dashboard'
+import { StopRunDialog } from '../components/StopRunDialog'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'
 import * as api from '../lib/api'
-import type { BackupRun, RunKind } from '../lib/types'
-import { formatBytes } from '../lib/utils'
+import { POLL_INTERVAL_MS, isRunActive } from '../lib/polling'
+import { queryKeys } from '../lib/queryKeys'
+import type { RunKind } from '../lib/types'
+import { formatBytes, getErrorStatus } from '../lib/utils'
 
 // Restic's own lock failures, plus the sentence the runner writes on restic
 // exit code 11 ("Repository is locked and could not be unlocked: …").
@@ -33,10 +35,6 @@ const KIND_TITLE: Record<RunKind, string> = {
   check: 'Integrity check run',
 }
 
-function shouldPoll(run: BackupRun): boolean {
-  return run.status === 'running' || run.check_status === null
-}
-
 function formatDuration(seconds: number): string {
   if (seconds >= 3600) return `${Math.round(seconds / 3600)} hr`
   if (seconds >= 60) return `${Math.round(seconds / 60)} min`
@@ -53,13 +51,12 @@ export default function RunDetail() {
     error,
     isPending,
   } = useQuery({
-    queryKey: ['run', id],
+    queryKey: queryKeys.run(id),
     queryFn: () => api.getRun(id ?? ''),
     refetchInterval: (query) => {
       const data = query.state.data
       if (!data) return false
-      // At most once a minute — see Dashboard.tsx for rationale.
-      return shouldPoll(data) ? 60_000 : false
+      return isRunActive(data) ? POLL_INTERVAL_MS : false
     },
   })
 
@@ -68,7 +65,7 @@ export default function RunDetail() {
     if (!run) return
     try {
       await api.cancelRun(run.id)
-      await queryClient.invalidateQueries({ queryKey: ['run', run.id] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.run(run.id) })
     } catch {
       // Polling will pick up any successful cancellation; silent failure is
       // acceptable here (e.g. 409 if the run just finished naturally).
@@ -76,7 +73,7 @@ export default function RunDetail() {
   }
 
   if (error) {
-    const status = (error as { status?: number }).status
+    const status = getErrorStatus(error)
     return (
       <>
         <PageHeader title="Run" breadcrumb={[{ label: 'Jobs', to: '/jobs' }]} />
@@ -174,7 +171,10 @@ export default function RunDetail() {
             <CardContent>
               <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
                 <Field label="New files" value={String(run.files_new)} />
-                <Field label="Changed" value={String(run.files_changed)} />
+                <Field
+                  label="Changed"
+                  value={run.files_changed != null ? String(run.files_changed) : '—'}
+                />
                 {run.data_added_bytes != null && (
                   <Field label="Added" value={formatBytes(run.data_added_bytes)} />
                 )}

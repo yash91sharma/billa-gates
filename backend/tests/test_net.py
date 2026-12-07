@@ -93,10 +93,27 @@ class TestSsrfProtection:
             "http://224.0.0.1/",
             "http://[::ffff:127.0.0.1]/",
             "http://[::ffff:169.254.169.254]/",
+            "http://10.0.0.1/",
+            "http://172.16.0.1/",
+            "http://192.168.1.1/",
+            "http://100.64.0.1/",
+            "http://198.18.0.1/",
+            "http://[fc00::1]/",
+            "http://[fd12:3456::1]/",
+            "http://[::ffff:192.168.1.1]/",
+            "http://[::ffff:10.0.0.1]/",
+            "http://[::ffff:100.64.0.1]/",
         ],
     )
     def test_blocks_unsafe_hosts_and_ips(self, url):
         assert not is_safe_outbound_url(url)
+
+    def test_blocks_hostname_resolving_to_private_ip(self):
+        with patch(
+            "app.core.net._resolve_ips", return_value=[IPv4Address("192.168.1.50")]
+        ):
+            assert not is_safe_outbound_url("https://lan.example.com")
+            assert resolve_safe_ip("lan.example.com") is None
 
     def test_blocks_hostname_resolving_to_loopback_or_metadata(self):
         with patch(

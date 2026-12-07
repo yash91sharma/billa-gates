@@ -353,3 +353,41 @@ async def test_the_pipeline_task_is_tracked(factory):
     assert len(seen) == 1
     release.set()
     await _settle()
+
+
+async def test_run_and_release_always_clears_canceled_flag(factory):
+    """A Stop click that arrives just as a pipeline finishes must not leak its
+    run_id in process_registry._canceled forever."""
+    from app.services import process_registry
+
+    await _make_job(factory)
+    seen_run_id: list[uuid.UUID] = []
+
+    async def pipeline(run_id: uuid.UUID):
+        seen_run_id.append(run_id)
+        process_registry.mark_canceled(run_id)
+
+    await _dispatch(factory, pipeline)
+    await _settle()
+
+    assert len(seen_run_id) == 1
+    assert not process_registry.is_canceled(seen_run_id[0])
+
+
+async def test_dispatch_releases_active_jobs_if_task_creation_fails(factory):
+    await _make_job(factory)
+
+    async def pipeline(run_id: uuid.UUID):
+        return None
+
+    with pytest.MonkeyPatch.context() as mp:
+
+        def fail_create(coro):
+            coro.close()
+            raise RuntimeError("loop shutting down")
+
+        mp.setattr(run_dispatch, "create_tracked_task", fail_create)
+        with pytest.raises(RuntimeError, match="loop shutting down"):
+            await _dispatch(factory, pipeline)
+
+    assert JOB_ID not in run_dispatch.active_jobs

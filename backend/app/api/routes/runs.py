@@ -1,7 +1,6 @@
 """FastAPI routes for BackupRun history and detail."""
 
 import uuid
-from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
@@ -23,12 +22,12 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 # id path parameter.
 
 
-@router.get("/recent", response_model=List[RunSummarySchema])
+@router.get("/recent", response_model=list[RunSummarySchema])
 @log_call
 async def recent_runs(
     limit: int = Query(10, ge=1, le=100),
     session: AsyncSession = Depends(get_session),
-) -> List[RunSummarySchema]:
+) -> list[RunSummarySchema]:
     """Return the most recent runs across all jobs, newest first.
 
     Each entry includes job_name (joined from BackupJob).

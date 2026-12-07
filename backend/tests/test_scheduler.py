@@ -560,3 +560,126 @@ async def test_shutdown_scheduler_is_a_no_op_when_not_running():
         await shutdown_scheduler()
 
     fake.shutdown.assert_not_called()
+
+
+async def test_startup_sets_finished_at_duration_and_preserves_prune_status(engine):
+    from datetime import timedelta
+
+    from app.core.scheduler import start_scheduler
+    from app.db.models import BackupRun, PruneStatus, RunStatus, TriggeredBy
+
+    await _insert_settings(engine)
+    job_id = await _insert_job(engine)
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+    started = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=120)
+    async with factory() as s:
+        s.add(
+            BackupRun(
+                id=run_id,
+                job_id=job_id,
+                status=RunStatus.running,
+                triggered_by=TriggeredBy.scheduler,
+                started_at=started,
+                prune_status=PruneStatus.passed,
+            )
+        )
+        await s.commit()
+
+    with (
+        patch("app.core.scheduler.engine", engine),
+        patch("app.core.scheduler.scheduler") as mock_sched,
+        patch("app.services.restic.restic_version", return_value=None),
+    ):
+        mock_sched.running = False
+        mock_sched.start = MagicMock()
+        mock_sched.add_job = MagicMock()
+        await start_scheduler()
+
+    async with factory() as s:
+        run = await s.get(BackupRun, run_id)
+    assert run is not None
+    assert run.status == RunStatus.failed
+    assert run.finished_at is not None
+    assert run.duration_seconds is not None and run.duration_seconds >= 119
+    assert run.prune_status == PruneStatus.passed
+    assert run.check_status is not None and run.check_status.value == "skipped"
+
+
+async def test_startup_cleans_null_check_status_for_warning_and_canceled_rows(engine):
+    from app.core.scheduler import start_scheduler
+    from app.db.models import BackupRun, CheckStatus, RunStatus, TriggeredBy
+
+    await _insert_settings(engine)
+    job_id = await _insert_job(engine)
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    warn_id = str(uuid.uuid4())
+    cancel_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async with factory() as s:
+        for rid, st in ((warn_id, RunStatus.warning), (cancel_id, RunStatus.canceled)):
+            s.add(
+                BackupRun(
+                    id=rid,
+                    job_id=job_id,
+                    status=st,
+                    triggered_by=TriggeredBy.manual,
+                    started_at=now,
+                    finished_at=now,
+                    check_status=None,
+                )
+            )
+        await s.commit()
+
+    with (
+        patch("app.core.scheduler.engine", engine),
+        patch("app.core.scheduler.scheduler") as mock_sched,
+        patch("app.services.restic.restic_version", return_value=None),
+    ):
+        mock_sched.running = False
+        mock_sched.start = MagicMock()
+        mock_sched.add_job = MagicMock()
+        await start_scheduler()
+
+    async with factory() as s:
+        w = await s.get(BackupRun, warn_id)
+        c = await s.get(BackupRun, cancel_id)
+    assert w is not None and w.check_status == CheckStatus.skipped
+    assert c is not None and c.check_status == CheckStatus.skipped
+
+
+async def test_startup_isolates_invalid_job_schedule_so_other_jobs_start(
+    engine, caplog
+):
+    import logging
+
+    from app.core.scheduler import start_scheduler
+
+    await _insert_settings(engine)
+    bad_id = await _insert_job(
+        engine, name="BadJob", source_label="bad", schedule_value="not-a-schedule"
+    )
+    good_id = await _insert_job(
+        engine, name="GoodJob", source_label="good", schedule_value="6h"
+    )
+
+    add_job_calls: list[dict] = []
+    with (
+        patch("app.core.scheduler.engine", engine),
+        patch("app.core.scheduler.scheduler") as mock_sched,
+        patch("app.services.restic.restic_version", return_value=None),
+        caplog.at_level(logging.ERROR),
+    ):
+        mock_sched.running = False
+        mock_sched.start = MagicMock()
+        mock_sched.add_job = MagicMock(
+            side_effect=lambda *a, **kw: add_job_calls.append(kw)
+        )
+        await start_scheduler()
+
+    assert any(kw.get("id") == good_id for kw in add_job_calls)
+    assert not any(kw.get("id") == bad_id for kw in add_job_calls)
+    mock_sched.start.assert_called_once()
+    assert any(bad_id in r.getMessage() for r in caplog.records)

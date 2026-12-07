@@ -17,7 +17,6 @@ Two rules hold for every push:
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
 
 from app.core.logging import get_logger, log_call
 from app.db.models import AppSettings
@@ -76,7 +75,7 @@ class RunSettings:
         self,
         job_name: str,
         *,
-        factory: Optional[SessionFactory] = None,
+        factory: SessionFactory | None = None,
         run_path: str = "/",
     ) -> "RunNotifier":
         """The push helper for one job's run."""
@@ -91,7 +90,7 @@ class RunNotifier:
         settings: RunSettings,
         job_name: str,
         *,
-        factory: Optional[SessionFactory] = None,
+        factory: SessionFactory | None = None,
         run_path: str = "/",
     ) -> None:
         self._settings = settings
@@ -128,7 +127,7 @@ class RunNotifier:
         )
 
     async def backup_succeeded(
-        self, duration_seconds: Optional[int], files_changed: Optional[int]
+        self, duration_seconds: int | None, files_changed: int | None
     ) -> None:
         await self._push(
             self._settings.notify_on_success,
@@ -138,7 +137,7 @@ class RunNotifier:
         )
 
     async def backup_warned(
-        self, duration_seconds: Optional[int], reasons: List[str]
+        self, duration_seconds: int | None, reasons: list[str]
     ) -> None:
         await self._push(
             self._settings.notify_on_warning,
@@ -149,7 +148,7 @@ class RunNotifier:
 
     async def failed(
         self,
-        message: Optional[str],
+        message: str | None,
         *,
         kind_label: str = "Backup",
         fallback: str = _UNKNOWN_ERROR,
@@ -161,9 +160,7 @@ class RunNotifier:
             priority="high",
         )
 
-    async def canceled(
-        self, duration_seconds: Optional[int], *, kind_label: str
-    ) -> None:
+    async def canceled(self, duration_seconds: int | None, *, kind_label: str) -> None:
         await self._push(
             self._settings.notify_on_warning,
             f"{kind_label} canceled: {self._job_name}",

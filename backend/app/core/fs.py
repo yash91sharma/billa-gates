@@ -11,7 +11,8 @@ frozen app.
 """
 
 import asyncio
-from typing import Any, Callable, Optional, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from app.core.logging import get_logger
 
@@ -30,7 +31,7 @@ FS_PROBE_TIMEOUT_SECONDS: float = 10.0
 async def run_probe(
     fn: Callable[..., T],
     *args: Any,
-    timeout: Optional[float] = None,
+    timeout: float | None = None,
     default: T,
 ) -> T:
     """Run a blocking filesystem call on a worker thread with a deadline.

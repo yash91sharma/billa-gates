@@ -508,4 +508,17 @@ describe('RunDetail', () => {
       await waitFor(() => expect(screen.getByText(/^—$|^N\/A$|no snapshot/i)).toBeInTheDocument())
     })
   })
+
+  describe('nullable stats formatting', () => {
+    it('renders em-dash instead of literal "null" when files_changed is null', async () => {
+      vi.mocked(api.getRun).mockResolvedValue(
+        makeRun({ files_new: 12, files_changed: null, data_added_bytes: null })
+      )
+      renderWithProviders(<RunDetail />, { route: '/runs/run-1' })
+      await waitFor(() => expect(screen.getByText('12')).toBeInTheDocument())
+      expect(screen.queryByText('null')).not.toBeInTheDocument()
+      const changedLabel = screen.getByText('Changed')
+      expect(changedLabel.nextElementSibling?.textContent).toBe('—')
+    })
+  })
 })

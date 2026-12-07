@@ -1,12 +1,28 @@
 """/api/passkeys: list, register, and delete admin WebAuthn passkeys."""
 
-from datetime import datetime
-from typing import Annotated, Literal
-
-from fastapi import APIRouter, HTTPException, Path, Request
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from fastapi import APIRouter, HTTPException, Request
 
 from app.api.deps import AuthRuntimeDep, SessionFactoryDep
+from app.api.schemas.passkeys import (
+    AuthenticationCredentialIn,
+    AuthenticationResponseIn,
+    PasskeyAuthenticatorSelectionOut,
+    PasskeyDescriptorOut,
+    PasskeyId,
+    PasskeyLabel,
+    PasskeyLoginOptionsOut,
+    PasskeyOut,
+    PasskeyPubKeyParamOut,
+    PasskeyRegisterFinishIn,
+    PasskeyRegisterOptionsOut,
+    PasskeyRpOut,
+    PasskeyStateOut,
+    PasskeyUserOut,
+    RegistrationCredentialIn,
+    RegistrationResponseIn,
+    RequirementLevel,
+    TransportName,
+)
 from app.auth.admin import load_admin
 from app.auth.passkeys import (
     PasskeyError,
@@ -25,124 +41,27 @@ from app.core.logging import get_logger, log_call
 logger = get_logger(__name__)
 router = APIRouter(prefix="/passkeys", tags=["passkeys"])
 
-
-def _strip_text(value: object) -> object:
-    return value.strip() if isinstance(value, str) else value
-
-
-PasskeyLabel = Annotated[
-    str, BeforeValidator(_strip_text), StringConstraints(min_length=1, max_length=64)
+__all__ = [
+    "AuthenticationCredentialIn",
+    "AuthenticationResponseIn",
+    "PasskeyAuthenticatorSelectionOut",
+    "PasskeyDescriptorOut",
+    "PasskeyId",
+    "PasskeyLabel",
+    "PasskeyLoginOptionsOut",
+    "PasskeyOut",
+    "PasskeyPubKeyParamOut",
+    "PasskeyRegisterFinishIn",
+    "PasskeyRegisterOptionsOut",
+    "PasskeyRpOut",
+    "PasskeyStateOut",
+    "PasskeyUserOut",
+    "RegistrationCredentialIn",
+    "RegistrationResponseIn",
+    "RequirementLevel",
+    "TransportName",
+    "router",
 ]
-TransportName = Annotated[str, StringConstraints(min_length=1, max_length=32)]
-RequirementLevel = Literal["discouraged", "preferred", "required"]
-PasskeyId = Annotated[int, Path(ge=1, le=1_000_000_000)]
-
-
-class PasskeyDescriptorOut(BaseModel):
-    id: str
-    type: Literal["public-key"]
-    transports: list[str] = Field(default_factory=list)
-
-
-class PasskeyRpOut(BaseModel):
-    id: str
-    name: str
-
-
-class PasskeyUserOut(BaseModel):
-    id: str
-    name: str
-    displayName: str
-
-
-class PasskeyPubKeyParamOut(BaseModel):
-    type: Literal["public-key"]
-    alg: int
-
-
-class PasskeyAuthenticatorSelectionOut(BaseModel):
-    residentKey: RequirementLevel
-    requireResidentKey: bool
-    userVerification: RequirementLevel
-
-
-class PasskeyRegisterOptionsOut(BaseModel):
-    rp: PasskeyRpOut
-    user: PasskeyUserOut
-    challenge: str
-    pubKeyCredParams: list[PasskeyPubKeyParamOut]
-    timeout: int
-    excludeCredentials: list[PasskeyDescriptorOut]
-    authenticatorSelection: PasskeyAuthenticatorSelectionOut
-    attestation: str
-
-
-class PasskeyLoginOptionsOut(BaseModel):
-    challenge: str
-    timeout: int
-    rpId: str
-    allowCredentials: list[PasskeyDescriptorOut]
-    userVerification: RequirementLevel
-
-
-class RegistrationResponseIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    clientDataJSON: str = Field(min_length=1, max_length=8192)
-    attestationObject: str = Field(min_length=1, max_length=16384)
-    transports: list[TransportName] | None = Field(default=None, max_length=16)
-
-
-class RegistrationCredentialIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = Field(min_length=1, max_length=1024)
-    rawId: str = Field(min_length=1, max_length=1024)
-    type: Literal["public-key"]
-    authenticatorAttachment: str | None = Field(default=None, max_length=32)
-    response: RegistrationResponseIn
-
-
-class AuthenticationResponseIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    clientDataJSON: str = Field(min_length=1, max_length=8192)
-    authenticatorData: str = Field(min_length=1, max_length=4096)
-    signature: str = Field(min_length=1, max_length=2048)
-    userHandle: str | None = Field(default=None, max_length=256)
-
-
-class AuthenticationCredentialIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = Field(min_length=1, max_length=1024)
-    rawId: str = Field(min_length=1, max_length=1024)
-    type: Literal["public-key"]
-    authenticatorAttachment: str | None = Field(default=None, max_length=32)
-    response: AuthenticationResponseIn
-
-
-class PasskeyRegisterFinishIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    label: PasskeyLabel
-    credential: RegistrationCredentialIn
-
-
-class PasskeyOut(BaseModel):
-    id: int
-    credential_id: str
-    label: str
-    rp_id: str
-    backed_up: bool
-    created_at: datetime
-    last_used_at: datetime | None
-
-
-class PasskeyStateOut(BaseModel):
-    rp_id: str | None
-    user_id: str
-    passkeys: list[PasskeyOut]
 
 
 def _passkey_out(item: PasskeyItem) -> PasskeyOut:

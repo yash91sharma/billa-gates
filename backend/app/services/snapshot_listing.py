@@ -9,7 +9,7 @@ reconciliation bugs that don't exist when restic is the only writer.
 
 import json
 from time import monotonic as _monotonic
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from app.core.logging import get_logger, log_call
 from app.services import restic, restic_process
@@ -35,20 +35,26 @@ class SnapshotListingError(Exception):
 
 
 # Cache entry: (snapshots, expiry_monotonic_seconds).
-_cache: Dict[str, Tuple[List[Dict[str, Any]], float]] = {}
+_cache: dict[str, tuple[list[dict[str, Any]], float]] = {}
+
+
+def invalidate(repo_path: str | None = None) -> None:
+    """Drop cached snapshots for `repo_path`, or for all repos when None."""
+    if repo_path is None:
+        _cache.clear()
+        return
+    _cache.pop(repo_path, None)
 
 
 def _clear_cache() -> None:
     """Invalidate the entire TTL cache.
 
-    Used by tests so cache state from one test does not leak into the next,
-    and available as an explicit invalidation hook if the backup runner ever
-    needs to force a fresh read after writing a new snapshot.
+    Used by tests so cache state from one test does not leak into the next.
     """
-    _cache.clear()
+    invalidate(None)
 
 
-def _normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
+def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
     """Map restic's raw snapshot dict to the API response shape.
 
     Translates restic-internal keys (`id`, `time`, `summary.total_bytes_processed`)
@@ -87,7 +93,7 @@ async def list_snapshots(
     timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS,
     ttl_seconds: int = _DEFAULT_TTL_SECONDS,
     use_cache: bool = True,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """List every snapshot in `repo_path`.
 
     Calls `restic snapshots --json --no-lock`. `--no-lock` is safe for
@@ -119,7 +125,7 @@ async def list_snapshots(
     if use_cache:
         cached = _cache.get(repo_path)
         if cached is not None and cached[1] > now:
-            return cached[0]
+            return [dict(item) for item in cached[0]]
 
     # argv and environment come from restic.py's builders, and the subprocess
     # contract (registry, timeout, SIGTERM-before-SIGKILL, contained launch
@@ -158,16 +164,23 @@ async def list_snapshots(
             f"restic snapshots returned non-list JSON: {type(raw).__name__}"
         )
 
-    result: List[Dict[str, Any]] = [_normalize(snap) for snap in raw]
+    result: list[dict[str, Any]] = []
+    for snap in raw:
+        if not isinstance(snap, dict):
+            raise SnapshotListingError(
+                f"restic snapshots returned non-object item: {type(snap).__name__}"
+            )
+        result.append(_normalize(snap))
 
     if use_cache:
-        _cache[repo_path] = (result, now + ttl_seconds)
+        _cache[repo_path] = ([dict(item) for item in result], now + ttl_seconds)
 
     return result
 
 
 __all__ = [
     "SnapshotListingError",
+    "invalidate",
     "list_snapshots",
     "_clear_cache",
 ]

@@ -593,3 +593,50 @@ async def test_migration_006_replaces_ntfy_with_web_push():
         assert "push_subscription" not in tables2
         assert "ntfy_topic" in {c["name"] for c in insp2.get_columns("app_settings")}
         eng2.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migration_007_creates_and_drops_query_indexes():
+    """007 adds production query indexes matching ORM metadata and downgrades."""
+    from app.db.models import Base
+
+    expected_by_table = {
+        "backup_runs": {
+            "ix_backup_runs_job_id_started_at",
+            "ix_backup_runs_started_at",
+            "ix_backup_runs_status",
+        },
+        "auth_session": {"ix_auth_session_expires_at"},
+        "passkey": {"ix_passkey_rp_id"},
+    }
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test.db"
+        db_url = f"sqlite:///{db_path}"
+
+        cfg = Config(Path(__file__).parent.parent / "alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.upgrade(cfg, "head")
+
+        eng = sa.create_engine(db_url, echo=False)
+        insp = inspect(eng)
+        for table_name, expected in expected_by_table.items():
+            migrated_idx = {idx["name"] for idx in insp.get_indexes(table_name)}
+            orm_idx = {idx.name for idx in Base.metadata.tables[table_name].indexes}
+            assert expected.issubset(migrated_idx), (
+                f"missing indexes on {table_name}: {expected - migrated_idx}"
+            )
+            assert expected.issubset(orm_idx), (
+                f"ORM missing indexes on {table_name}: {expected - orm_idx}"
+            )
+        eng.dispose()
+
+        command.downgrade(cfg, "006")
+        eng2 = sa.create_engine(db_url, echo=False)
+        insp2 = inspect(eng2)
+        for table_name, expected in expected_by_table.items():
+            migrated_idx = {idx["name"] for idx in insp2.get_indexes(table_name)}
+            assert expected.isdisjoint(migrated_idx), (
+                f"downgrade left indexes on {table_name}: {expected & migrated_idx}"
+            )
+        eng2.dispose()

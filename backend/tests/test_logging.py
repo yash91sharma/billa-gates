@@ -610,3 +610,86 @@ def test_setup_logging_suppresses_httpx_and_httpcore_below_warning(monkeypatch):
     assert logging.getLogger("httpcore").level >= logging.WARNING
     monkeypatch.setenv("LOG_LEVEL", "INFO")
     setup_logging()
+
+
+def test_sanitize_redacts_dataclass_sensitive_fields():
+    from app.core.logging import sanitize
+    from app.services.webpush import VapidKeys
+
+    keys = VapidKeys(public_key="PUB_VISIBLE", private_key="PRIV_SUPER_SECRET")
+    cleaned = sanitize(keys)
+    assert isinstance(cleaned, dict)
+    assert cleaned["public_key"] == "PUB_VISIBLE"
+    assert cleaned["private_key"] == "***"
+    assert "PRIV_SUPER_SECRET" not in repr(cleaned)
+
+
+def test_sanitize_redacts_setup_begin_out_secrets():
+    from app.api.routes.auth import SetupBeginOut
+    from app.core.logging import sanitize
+
+    out = SetupBeginOut(
+        totp_secret="JBSWY3DPEHPK3PXP",
+        otpauth_uri="otpauth://totp/Billa-Gates:admin?secret=JBSWY3DPEHPK3PXP",
+        qr_svg="<svg>secret-qr-data</svg>",
+    )
+    cleaned = sanitize(out)
+    assert isinstance(cleaned, dict)
+    assert cleaned["totp_secret"] == "***"
+    assert cleaned["otpauth_uri"] == "***"
+    assert cleaned["qr_svg"] == "***"
+    assert "JBSWY3DPEHPK3PXP" not in repr(cleaned)
+
+
+def test_sanitize_matches_sensitive_keys_case_insensitively():
+    from app.core.logging import sanitize
+
+    payload = {
+        "Authorization": "Bearer topsecret",
+        "Cookie": "bg_browser=abc123",
+        "Set-Cookie": "bg_browser=abc123",
+        "X-BG-Tab-Token": "tabtok",
+        "Password": "pw",
+        "Session_Token": "sess",
+        "Private_Key_Pem": "pem",
+        "SafeHeader": "keep-me",
+    }
+    cleaned = sanitize(payload)
+    assert cleaned["SafeHeader"] == "keep-me"
+    for key in payload:
+        if key != "SafeHeader":
+            assert cleaned[key] == "***", f"{key} was not redacted"
+
+
+def test_setup_logging_falls_back_to_info_on_invalid_log_level(monkeypatch, caplog):
+    monkeypatch.setenv("LOG_LEVEL", "NOT_A_REAL_LEVEL")
+    with caplog.at_level(logging.WARNING):
+        setup_logging()
+    assert logging.getLogger().level == logging.INFO
+    assert any("NOT_A_REAL_LEVEL" in r.getMessage() for r in caplog.records)
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
+    setup_logging()
+
+
+def test_request_logging_middleware_is_pure_asgi():
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    assert not issubclass(RequestLoggingMiddleware, BaseHTTPMiddleware)
+
+
+@pytest.mark.asyncio
+async def test_middleware_resets_request_id_on_unhandled_exception():
+    async def boom(request):
+        raise RuntimeError("boom")
+
+    app = Starlette(routes=[Route("/boom", boom)])
+    app.add_middleware(RequestLoggingMiddleware)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=True),
+        base_url="http://test",
+    ) as ac:
+        with pytest.raises(RuntimeError, match="boom"):
+            await ac.get("/boom")
+
+    assert get_request_id() is None

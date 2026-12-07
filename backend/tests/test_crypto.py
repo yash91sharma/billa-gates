@@ -125,12 +125,15 @@ async def test_reseal_secrets_logs_error_and_does_not_crash_on_wrong_key(
         )
         await session.commit()
 
-    # Wrong key does not crash startup, logs error if decryption fails
-    # (Already enc:v2: rows are skipped by reseal unless re-keyed, so test
-    # explicitly verifying decrypt failure handling on a broken legacy or check).
+    # Wrong key does not crash startup, and logs an ERROR naming BG_SECRET_KEY
+    # so the misconfiguration is caught immediately rather than on first run.
     with caplog.at_level(logging.ERROR):
         count = await reseal_secrets(factory, OTHER_KEY)
     assert count == 0
+    error_msgs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert any("BG_SECRET_KEY" in m for m in error_msgs), (
+        f"Expected ERROR mentioning BG_SECRET_KEY, got: {error_msgs}"
+    )
 
 
 @pytest.mark.asyncio

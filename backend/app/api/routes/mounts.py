@@ -6,15 +6,15 @@ can patch them via 'app.api.routes.mounts.SOURCES_ROOT', etc.
 
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Dict, List
+from contextlib import AsyncExitStack
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_session
 from app.api.schemas.mounts import (
+    AffectedJob,
     DestinationUsage,
     DestinationUsageResponse,
     RenameDestinationRequest,
@@ -22,8 +22,9 @@ from app.api.schemas.mounts import (
 )
 from app.core import fs
 from app.core.logging import get_logger, log_call
+from app.core.time import utcnow_naive
 from app.db.models import BackupJob
-from app.services import backup_runner, destination_usage
+from app.services import backup_runner, destination_usage, run_dispatch
 
 logger = get_logger(__name__)
 
@@ -35,7 +36,7 @@ DESTINATIONS_ROOT = "/destinations"
 
 
 @log_call
-def _list_dirs(root: str) -> List[str]:
+def _list_dirs(root: str) -> list[str]:
     """Return the names of all immediate subdirectories under root.
 
     Non-directory entries are silently filtered out.  Returns an empty list
@@ -51,9 +52,9 @@ def _list_dirs(root: str) -> List[str]:
 # ── GET /api/mounts/sources ───────────────────────────────────────────────────
 
 
-@router.get("/sources", response_model=List[str])
+@router.get("/sources", response_model=list[str])
 @log_call
-async def list_sources() -> List[str]:
+async def list_sources() -> list[str]:
     """Return directory names found directly under SOURCES_ROOT.
 
     The scandir runs through fs.run_probe so a hung network mount can't
@@ -65,9 +66,9 @@ async def list_sources() -> List[str]:
 # ── GET /api/mounts/destinations ─────────────────────────────────────────────
 
 
-@router.get("/destinations", response_model=List[str])
+@router.get("/destinations", response_model=list[str])
 @log_call
-async def list_destinations() -> List[str]:
+async def list_destinations() -> list[str]:
     """Return directory names found directly under DESTINATIONS_ROOT.
 
     Probed like list_sources — a hung mount yields an empty list rather
@@ -112,7 +113,7 @@ async def destination_usage_report(
 
     result = await session.execute(select(BackupJob))
     jobs = result.scalars().all()
-    job_names: Dict[str, List[str]] = {}
+    job_names: dict[str, list[str]] = {}
     for job in jobs:
         job_names.setdefault(job.destination_label, []).append(job.name)
     labels |= set(job_names)
@@ -149,9 +150,7 @@ async def destination_usage_report(
         # The stalest row's stamp: the page renders this as "as of …", and a
         # fresher one would misdate every cached figure under it.
         measured_at=(
-            min(d.measured_at for d in destinations)
-            if destinations
-            else datetime.now(timezone.utc).replace(tzinfo=None)
+            min(d.measured_at for d in destinations) if destinations else utcnow_naive()
         ),
         destinations=destinations,
     )
@@ -186,25 +185,58 @@ async def rename_destination(
     result = await session.execute(
         select(BackupJob).where(BackupJob.destination_label == body.old_label)
     )
-    jobs = result.scalars().all()
+    jobs = list(result.scalars().all())
     if not jobs:
         raise HTTPException(
             status_code=404,
             detail=f"No jobs found with destination_label='{body.old_label}'",
         )
 
-    # Reject the rename if any of those jobs are currently running.
-    active_job_ids = {uuid.UUID(j.id) for j in jobs}
-    if active_job_ids & backup_runner.active_jobs:
-        raise HTTPException(
-            status_code=409,
-            detail="A backup run is in progress for one or more affected jobs",
-        )
+    # Acquire per-job locks in deterministic order so a run cannot start
+    # mid-rename, and reject if any affected job is active in memory or DB.
+    affected_ids = sorted({uuid.UUID(j.id) for j in jobs})
+    async with AsyncExitStack() as stack:
+        for job_uuid in affected_ids:
+            await stack.enter_async_context(run_dispatch.job_lock(job_uuid))
 
-    # Update all matching jobs.
-    for job in jobs:
-        job.destination_label = body.new_label
-    await session.commit()
+        for job_uuid in affected_ids:
+            if await run_dispatch.is_job_running(session, job_uuid):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "A backup run is in progress for one or more affected jobs"
+                    ),
+                )
+
+        # Reject exact or case-insensitive (new_label, name) collisions before
+        # mutating any row so two jobs can never share /destinations/<new>/<name>.
+        moving_names = {j.name.lower() for j in jobs}
+        existing_on_new = (
+            (
+                await session.execute(
+                    select(BackupJob).where(
+                        BackupJob.destination_label == body.new_label,
+                        func.lower(BackupJob.name).in_(moving_names),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if existing_on_new:
+            colliding = ", ".join(sorted(j.name for j in existing_on_new))
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Destination '{body.new_label}' already has job(s) with "
+                    f"colliding name(s): {colliding}"
+                ),
+            )
+
+        # Update all matching jobs.
+        for job in jobs:
+            job.destination_label = body.new_label
+        await session.commit()
     logger.info(
         "destination renamed old=%s new=%s affected_jobs=%d",
         body.old_label,
@@ -213,5 +245,5 @@ async def rename_destination(
     )
 
     return RenameDestinationResult(
-        affected_jobs=[{"id": j.id, "name": j.name} for j in jobs]
+        affected_jobs=[AffectedJob(id=j.id, name=j.name) for j in jobs]
     )

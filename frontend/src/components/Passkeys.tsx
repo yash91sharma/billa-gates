@@ -1,18 +1,19 @@
 import { Fingerprint, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import * as api from '@/lib/api'
 import {
   PasskeyCancelledError,
   createBrowserPasskey,
-  defaultDeviceLabel,
   isDevicePasskeyPreferred,
   setDevicePasskeyPreferred,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
   usePasskeySupported,
 } from '@/lib/passkeys'
+import { queryKeys } from '@/lib/queryKeys'
+import { defaultDeviceLabel } from '@/lib/utils'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
@@ -26,10 +27,12 @@ export default function Passkeys() {
   const [label, setLabel] = useState(() => defaultDeviceLabel())
   const [autoPrompt, setAutoPrompt] = useState(() => isDevicePasskeyPreferred())
   const [busy, setBusy] = useState(false)
+  const [removingId, setRemovingId] = useState<number | null>(null)
+  const removingIdsRef = useRef<Set<number>>(new Set())
   const [message, setMessage] = useState<string | null>(null)
 
   const { data } = useQuery({
-    queryKey: ['passkeys'],
+    queryKey: queryKeys.passkeys,
     queryFn: async () => (await api.getPasskeys()) ?? { rp_id: null, user_id: '', passkeys: [] },
   })
 
@@ -57,7 +60,7 @@ export default function Passkeys() {
       await api.passkeyRegisterFinish(trimmed, credential)
       setDevicePasskeyPreferred(true)
       setAutoPrompt(true)
-      await queryClient.invalidateQueries({ queryKey: ['passkeys'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.passkeys })
       toast.success('Passkey saved')
     } catch (err: unknown) {
       if (err instanceof PasskeyCancelledError) {
@@ -73,6 +76,9 @@ export default function Passkeys() {
   }
 
   async function handleRemove(id: number) {
+    if (removingIdsRef.current.has(id)) return
+    removingIdsRef.current.add(id)
+    setRemovingId(id)
     setMessage(null)
     try {
       await api.deletePasskey(id)
@@ -80,10 +86,13 @@ export default function Passkeys() {
         setDevicePasskeyPreferred(false)
         setAutoPrompt(false)
       }
-      await queryClient.invalidateQueries({ queryKey: ['passkeys'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.passkeys })
       toast.success('Passkey removed')
     } catch (err: unknown) {
       setMessage(err instanceof Error ? err.message : 'Could not remove passkey.')
+    } finally {
+      removingIdsRef.current.delete(id)
+      setRemovingId((cur) => (cur === id ? null : cur))
     }
   }
 
@@ -180,6 +189,7 @@ export default function Passkeys() {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={removingId === pk.id}
                   onClick={() => handleRemove(pk.id)}
                   aria-label={`Remove ${pk.label}`}
                 >

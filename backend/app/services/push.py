@@ -11,13 +11,15 @@ from typing import Literal
 import httpx
 from pydantic import SecretStr
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import config as config_module
 from app.core.crypto import SecretKeyError, open_secret, seal_secret
 from app.core.logging import get_logger, log_call
 from app.core.net import safe_async_transport
-from app.db.models import PushSubscription, VapidConfig, _utcnow
+from app.core.time import utcnow_naive
+from app.db.models import PushSubscription, VapidConfig
 from app.services.webpush import (
     VapidKeys,
     WebPushError,
@@ -94,8 +96,14 @@ async def _vapid_in_session(
                 private_key=seal_secret(keys.private_key, secret_key),
             )
         )
-        await session.commit()
-        return keys
+        try:
+            await session.commit()
+            return keys
+        except IntegrityError:
+            await session.rollback()
+            row = await session.get(VapidConfig, VAPID_ROW_ID)
+            if row is None:
+                raise
     return VapidKeys(
         public_key=row.public_key,
         private_key=open_secret(row.private_key, secret_key),
@@ -170,7 +178,7 @@ async def save_subscription(
                 p256dh=sealed_p256dh,
                 auth=sealed_auth,
                 label=label,
-                created_at=_utcnow(),
+                created_at=utcnow_naive(),
             )
             session.add(row)
         else:
@@ -178,7 +186,28 @@ async def save_subscription(
             row.p256dh = sealed_p256dh
             row.auth = sealed_auth
             row.label = label
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            row = (
+                (
+                    await session.execute(
+                        select(PushSubscription).where(
+                            PushSubscription.endpoint_hash == digest
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if row is None:
+                raise
+            row.endpoint = sealed_endpoint
+            row.p256dh = sealed_p256dh
+            row.auth = sealed_auth
+            row.label = label
+            await session.commit()
         await session.refresh(row)
         return _to_item(row)
 

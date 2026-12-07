@@ -21,7 +21,7 @@ Two properties are load-bearing and apply to every formatter below:
 
 import json
 import re
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from collections.abc import Sequence
 
 from app.core.logging import get_logger
 
@@ -85,7 +85,7 @@ NO_EXIT_CODE: int = -1
 # Only the codes that mean the same thing whichever command returned them live
 # here — verified against 0.19.1's own `--help` for backup, forget, prune,
 # check, cat, snapshots and unlock.
-_EXIT_CODE_MEANINGS: Dict[int, str] = {
+_EXIT_CODE_MEANINGS: dict[int, str] = {
     1: "restic reported a general error",
     10: "the repository was not found at that path",
     11: "the repository is locked by another process",
@@ -108,7 +108,7 @@ _EXIT_CODE_MEANINGS: Dict[int, str] = {
 # the first 200 characters `RunNotifier.failed` pushes, so it is the whole of
 # the alert. A command with no entry gets the number and restic's stderr, which
 # says nothing untrue.
-_COMMAND_EXIT_3_MEANINGS: Dict[str, str] = {
+_COMMAND_EXIT_3_MEANINGS: dict[str, str] = {
     "backup": "some files could not be read; the snapshot was still written",
     "forget": "one or more snapshots could not be removed",
 }
@@ -138,7 +138,7 @@ def describe_restic_failure(
     if rc == NO_EXIT_CODE:
         detail: str = reason.strip() or "restic produced no exit code and no message"
         return f"{operation} did not complete — {detail}"
-    meaning: Optional[str] = (
+    meaning: str | None = (
         _COMMAND_EXIT_3_MEANINGS.get(command)
         if rc == 3
         else _EXIT_CODE_MEANINGS.get(rc)
@@ -172,7 +172,7 @@ def format_step_error(
     not repeated for :data:`NO_EXIT_CODE`: there the reason is already the
     headline, and printing it twice pads the 200 characters the push carries.
     """
-    parts: List[str] = [describe_restic_failure(operation, rc, stderr, command=command)]
+    parts: list[str] = [describe_restic_failure(operation, rc, stderr, command=command)]
     if rc != NO_EXIT_CODE and stderr.strip():
         parts.extend(("", stderr.strip()))
     return "\n".join(parts)
@@ -192,7 +192,7 @@ class FailedItem(str):
     message: str
     path: str
 
-    def __new__(cls, *, item: str, message: str, phases: List[str]) -> "FailedItem":
+    def __new__(cls, *, item: str, message: str, phases: list[str]) -> "FailedItem":
         suffix: str = f" [{', '.join(phases)}]" if phases else ""
         rendered: str = f"{item}: {message}{suffix}" if item else f"{message}{suffix}"
         obj = super().__new__(cls, rendered)
@@ -203,7 +203,7 @@ class FailedItem(str):
 
 def extract_failed_items(
     *streams: str, limit: int = FAILED_ITEM_PARSE_LIMIT
-) -> List[str]:
+) -> list[str]:
     """Pull per-file error messages out of restic's --json streams so the run
     record can show *which* items failed, not just that something did.
 
@@ -225,7 +225,7 @@ def extract_failed_items(
     """
     # Insertion-ordered: (item, message) -> phases seen, in the order restic
     # reported them.
-    collected: Dict[Tuple[str, str], List[str]] = {}
+    collected: dict[tuple[str, str], list[str]] = {}
     for stream in streams:
         for line in stream.split("\n"):
             if len(collected) >= limit:
@@ -249,7 +249,7 @@ def extract_failed_items(
             item = str(obj.get("item") or "")
             if not item and not msg:
                 continue
-            phases: List[str] = collected.setdefault((item, msg), [])
+            phases: list[str] = collected.setdefault((item, msg), [])
             # `during` separates a file that could not be read (archival) from
             # a directory that could not even be listed (scan) — different
             # causes, different fixes.
@@ -292,7 +292,7 @@ def _message_signature(message: str) -> str:
     return tail if separator and tail else message
 
 
-def _tally_by_message(failed_items: Sequence[str]) -> List[str]:
+def _tally_by_message(failed_items: Sequence[str]) -> list[str]:
     """Collapse runs of one cause into `N × <message> (first: <path>)`.
 
     :func:`extract_failed_items` already collapses identical `(item, message)`
@@ -306,13 +306,13 @@ def _tally_by_message(failed_items: Sequence[str]) -> List[str]:
     Plain strings (a caller that built its own list) are passed through
     untouched — only parsed :class:`FailedItem`s know their message.
     """
-    groups: Dict[str, List[FailedItem]] = {}
+    groups: dict[str, list[FailedItem]] = {}
     for entry in failed_items:
         if isinstance(entry, FailedItem):
             groups.setdefault(_message_signature(entry.message), []).append(entry)
 
-    rendered: List[str] = []
-    tallied: Set[str] = set()
+    rendered: list[str] = []
+    tallied: set[str] = set()
     # Walk the originals so a tally lands where its first item was reported,
     # keeping the order restic used.
     for entry in failed_items:
@@ -334,7 +334,7 @@ def _tally_by_message(failed_items: Sequence[str]) -> List[str]:
     return rendered
 
 
-def render_failed_items(failed_items: Sequence[str]) -> List[str]:
+def render_failed_items(failed_items: Sequence[str]) -> list[str]:
     """The item lines allowed into `BackupRun.error_output`: at most
     :data:`MAX_REPORTED_FAILED_ITEMS`, followed by an honest "... and N more".
 
@@ -347,9 +347,9 @@ def render_failed_items(failed_items: Sequence[str]) -> List[str]:
     keeps the two paths from drifting apart again. It is also where the tally
     lives, for the same reason: one place decides what a flood looks like.
     """
-    tallied: List[str] = _tally_by_message(failed_items)
-    shown: List[str] = tallied[:MAX_REPORTED_FAILED_ITEMS]
-    lines: List[str] = list(shown)
+    tallied: list[str] = _tally_by_message(failed_items)
+    shown: list[str] = tallied[:MAX_REPORTED_FAILED_ITEMS]
+    lines: list[str] = list(shown)
     hidden: int = len(tallied) - len(shown)
     if hidden > 0:
         lines.append(f"... and {hidden}{_at_least_suffix(len(failed_items))} more")
@@ -412,7 +412,7 @@ def diagnose_open_file_limit(*texts: str) -> str:
     return _ENFILE_NOTE if _SYSTEM_FILE_LIMIT_RE.search(joined) else _EMFILE_NOTE
 
 
-def format_partial_backup_error(failed_items: List[str], stderr: str) -> str:
+def format_partial_backup_error(failed_items: list[str], stderr: str) -> str:
     """Build the user-visible `error_output` for an rc=3 (partial) backup.
 
     The contract this enforces: the field is never uninformative. When restic
@@ -424,7 +424,7 @@ def format_partial_backup_error(failed_items: List[str], stderr: str) -> str:
     count: int = len(failed_items)
     diagnosis: str = diagnose_open_file_limit(stderr, *failed_items)
     if count:
-        parts: List[str] = [
+        parts: list[str] = [
             f"Partial backup: {count}{_at_least_suffix(count)} item(s) could "
             f"not be read; the snapshot was still saved."
         ]
@@ -446,7 +446,7 @@ def format_partial_backup_error(failed_items: List[str], stderr: str) -> str:
     return "\n".join(parts)
 
 
-def format_scan_errors(failed_items: List[str]) -> str:
+def format_scan_errors(failed_items: list[str]) -> str:
     """Build `error_output` for a backup that exited **0** while restic reported
     errors on stderr.
 
@@ -472,7 +472,7 @@ def format_scan_errors(failed_items: List[str]) -> str:
         return ""
 
     count: int = len(failed_items)
-    parts: List[str] = [
+    parts: list[str] = [
         f"Backup completed, but restic could not read {count}"
         f"{_at_least_suffix(count)} item(s) while sizing the source. restic "
         "reports these and keeps going, so the exit code was still 0.",
@@ -491,7 +491,7 @@ def format_scan_errors(failed_items: List[str]) -> str:
     return "\n".join(parts)
 
 
-def format_backup_error(rc: int, json_errors: List[str], stderr: str) -> str:
+def format_backup_error(rc: int, json_errors: list[str], stderr: str) -> str:
     """Build the user-visible error_output string for a failed backup run.
 
     Always includes what restic reported and stderr, plus the per-file error
@@ -516,7 +516,7 @@ def format_backup_error(rc: int, json_errors: List[str], stderr: str) -> str:
     the partial-backup path uses. This one used to print every parsed item
     instead, so the two paths bounded the same DB column differently.
     """
-    parts: List[str] = [describe_restic_failure("Backup", rc, stderr, command="backup")]
+    parts: list[str] = [describe_restic_failure("Backup", rc, stderr, command="backup")]
     diagnosis: str = diagnose_open_file_limit(stderr, *json_errors)
     if diagnosis:
         parts.append("")
@@ -541,7 +541,7 @@ def filter_backup_output(backup_stdout: str) -> str:
     post-mortem value; on a many-hour run they are thousands of lines that
     bloat the DB row and the run-detail page.
     """
-    kept: List[str] = []
+    kept: list[str] = []
     for line in backup_stdout.split("\n"):
         stripped = line.strip()
         if stripped.startswith("{"):

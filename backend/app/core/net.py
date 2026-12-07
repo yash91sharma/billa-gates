@@ -1,8 +1,9 @@
 """Outbound URL validation: strict HTTP(S) parsing, origin checks, and SSRF guards.
 
-Blocks loopback, link-local (cloud metadata), unspecified, multicast, and
-0.0.0.0/8 addresses, and pins the resolved IP on TCP dial to prevent DNS
-rebinding.
+Blocks non-global addresses (loopback, RFC1918 private, CGNAT, link-local /
+cloud metadata, ULA, unspecified, benchmarking, documentation, reserved, and
+0.0.0.0/8) as well as multicast, and pins the resolved IP on TCP dial to
+prevent DNS rebinding.
 """
 
 import asyncio
@@ -119,9 +120,7 @@ def _canonical_ip(ip: _IpAddress) -> _IpAddress:
 
 def _is_blocked_ip(ip: _IpAddress) -> bool:
     return (
-        ip.is_loopback
-        or ip.is_link_local
-        or ip.is_unspecified
+        not ip.is_global
         or ip.is_multicast
         or (isinstance(ip, IPv4Address) and ip in _THIS_NETWORK)
     )

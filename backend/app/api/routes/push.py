@@ -1,19 +1,18 @@
 """/api/push: VAPID public key, device subscriptions, and test notification."""
 
-from datetime import datetime
-from typing import Annotated, Self
+import asyncio
 
-from fastapi import APIRouter, HTTPException, Path
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    model_validator,
-)
+from fastapi import APIRouter, HTTPException
 
 from app.api.deps import SessionFactoryDep
+from app.api.schemas.push import (
+    DeviceLabel,
+    PushStateOut,
+    PushSubscriptionOut,
+    SubscriptionId,
+    SubscriptionIn,
+    SubscriptionKeysIn,
+)
 from app.core import config as config_module
 from app.core.crypto import SecretKeyError
 from app.core.logging import get_logger, log_call
@@ -28,60 +27,20 @@ from app.services.push import (
     save_subscription,
     send_all,
 )
-from app.services.webpush import (
-    MAX_ENDPOINT_LENGTH,
-    WebPushError,
-    is_valid_push_endpoint,
-    validate_subscription_keys,
-)
+from app.services.webpush import is_valid_push_endpoint
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/push", tags=["push"])
 
-
-def _strip_text(value: object) -> object:
-    return value.strip() if isinstance(value, str) else value
-
-
-DeviceLabel = Annotated[
-    str, BeforeValidator(_strip_text), StringConstraints(min_length=1, max_length=64)
+__all__ = [
+    "DeviceLabel",
+    "PushStateOut",
+    "PushSubscriptionOut",
+    "SubscriptionId",
+    "SubscriptionIn",
+    "SubscriptionKeysIn",
+    "router",
 ]
-SubscriptionId = Annotated[int, Path(ge=1, le=1_000_000_000)]
-
-
-class SubscriptionKeysIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    p256dh: str = Field(max_length=256)
-    auth: str = Field(max_length=128)
-
-    @model_validator(mode="after")
-    def _check_keys(self) -> Self:
-        try:
-            validate_subscription_keys(self.p256dh, self.auth)
-        except WebPushError as error:
-            raise ValueError(str(error)) from None
-        return self
-
-
-class SubscriptionIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    endpoint: str = Field(min_length=1, max_length=MAX_ENDPOINT_LENGTH)
-    keys: SubscriptionKeysIn
-    label: DeviceLabel
-
-
-class PushSubscriptionOut(BaseModel):
-    id: int
-    endpoint_hash: str
-    label: str
-    created_at: datetime
-
-
-class PushStateOut(BaseModel):
-    vapid_public_key: str
-    subscriptions: list[PushSubscriptionOut]
 
 
 def _sub_out(item: SubscriptionItem) -> PushSubscriptionOut:
@@ -117,7 +76,9 @@ async def add_subscription(
     body: SubscriptionIn, factory: SessionFactoryDep
 ) -> PushSubscriptionOut:
     cfg = config_module.settings
-    if not is_valid_push_endpoint(body.endpoint, cfg.bg_push_test_url):
+    if not await asyncio.to_thread(
+        is_valid_push_endpoint, body.endpoint, cfg.bg_push_test_url
+    ):
         raise HTTPException(
             status_code=400, detail="Give a valid Web Push endpoint URL."
         )

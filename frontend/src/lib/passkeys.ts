@@ -3,6 +3,7 @@
 import 'webauthn-polyfills'
 
 import { useEffect, useState } from 'react'
+import { defaultDeviceLabel } from './utils'
 import type {
   AuthenticationCredentialIn,
   PasskeyLoginOptions,
@@ -54,16 +55,7 @@ export function isValidBase64Url(value: string): boolean {
   return value.length > 0 && value.length % 4 !== 1 && BASE64URL_RE.test(value)
 }
 
-export function defaultDeviceLabel(userAgent?: string): string {
-  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
-  if (/android/i.test(ua)) return 'Android'
-  if (/iphone/i.test(ua)) return 'iPhone'
-  if (/ipad/i.test(ua)) return 'iPad'
-  if (/macintosh|mac os x/i.test(ua)) return 'macOS'
-  if (/windows/i.test(ua)) return 'Windows'
-  if (/linux/i.test(ua)) return 'Linux'
-  return 'This device'
-}
+export { defaultDeviceLabel }
 
 export async function isPasskeySupported(): Promise<boolean> {
   if (

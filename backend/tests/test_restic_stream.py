@@ -754,3 +754,24 @@ async def test_pump_stream_bounded_flush_output_is_still_trimmed_by_the_collecto
 
     for line in collector.text().splitlines():
         assert len(line) <= MAX_RETAINED_LINE_CHARS + len("…<truncated>")
+
+
+def test_bounded_output_preserves_chronological_order_after_overflow():
+    """Once lines have overflowed into the tail, a later short line must stay
+    in the tail rather than jumping back into the head ahead of dropped lines."""
+    # head_max=60, tail_max=60
+    out = BoundedOutput(password="", max_chars=120, tail_chars=60)
+    out.add("head-1-" + "a" * 35)  # 42 + 1 = 43 chars (leaves 17 chars in head)
+    out.add("overflow-line-" + "b" * 20)  # 34 chars > 17 -> enters tail
+    out.add("later-short")  # 11 chars <= 17, but must stay in tail chronologically!
+
+    text = out.text()
+    assert text.index("head-1") < text.index("overflow-line")
+    assert text.index("overflow-line") < text.index("later-short")
+
+
+def test_format_progress_ignores_bool_file_counts():
+    """Python bool is a subclass of int; True/False must not render as 1/0 files."""
+    rendered = format_progress({"files_done": True, "total_files": False})
+    assert "files" not in rendered
+    assert rendered == "progress: running"

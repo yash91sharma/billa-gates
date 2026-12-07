@@ -1,8 +1,7 @@
 import { Bell, Send, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as api from '@/lib/api'
-import { defaultDeviceLabel } from '@/lib/passkeys'
 import {
   getCurrentPushSubscription,
   isPushSupported,
@@ -10,6 +9,8 @@ import {
   subscribeBrowserPush,
   unsubscribeBrowserPush,
 } from '@/lib/push'
+import { queryKeys } from '@/lib/queryKeys'
+import { defaultDeviceLabel } from '@/lib/utils'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -21,11 +22,13 @@ export default function PushNotifications() {
   const [label, setLabel] = useState(() => defaultDeviceLabel())
   const [currentHash, setCurrentHash] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [removingId, setRemovingId] = useState<number | null>(null)
+  const removingIdsRef = useRef<Set<number>>(new Set())
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const { data } = useQuery({
-    queryKey: ['pushState'],
+    queryKey: queryKeys.pushState,
     queryFn: async () => (await api.getPushState()) ?? { vapid_public_key: '', subscriptions: [] },
   })
 
@@ -66,7 +69,7 @@ export default function PushNotifications() {
       const sub = await subscribeBrowserPush(data.vapid_public_key)
       await api.addPushSubscription({ ...sub, label: trimmed })
       setCurrentHash(await sha256Hex(sub.endpoint))
-      await queryClient.invalidateQueries({ queryKey: ['pushState'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.pushState })
       setStatusMessage('Notifications enabled on this device.')
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not enable notifications.')
@@ -76,6 +79,9 @@ export default function PushNotifications() {
   }
 
   async function handleRemove(id: number, endpointHash: string) {
+    if (removingIdsRef.current.has(id)) return
+    removingIdsRef.current.add(id)
+    setRemovingId(id)
     setStatusMessage(null)
     setErrorMessage(null)
     try {
@@ -84,9 +90,12 @@ export default function PushNotifications() {
         await unsubscribeBrowserPush().catch(() => {})
         setCurrentHash(null)
       }
-      await queryClient.invalidateQueries({ queryKey: ['pushState'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.pushState })
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not remove device.')
+    } finally {
+      removingIdsRef.current.delete(id)
+      setRemovingId((cur) => (cur === id ? null : cur))
     }
   }
 
@@ -163,6 +172,7 @@ export default function PushNotifications() {
                 type="button"
                 variant="ghost"
                 size="sm"
+                disabled={removingId === sub.id}
                 onClick={() => handleRemove(sub.id, sub.endpoint_hash)}
                 aria-label={`Remove ${sub.label}`}
               >

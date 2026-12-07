@@ -162,4 +162,83 @@ describe('useSessionLock', () => {
     )
     vi.unstubAllGlobals()
   })
+
+  it('keeps privacy cover visible if tab hides again while getAuthState is in flight', async () => {
+    setTabToken('race-tab-token')
+    let resolveAuth!: (state: {
+      setup_required: boolean
+      logged_in: boolean
+      has_passkeys: boolean
+      idle_timeout_seconds: number
+      expires_at: string | null
+    }) => void
+    vi.mocked(api.getAuthState).mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveAuth = res
+        })
+    )
+
+    const { wrapper } = makeWrapper('/jobs')
+    const { result } = renderHook(() => useSessionLock({ idleTimeoutSeconds: 300 }), { wrapper })
+
+    // Hide -> show (starts getAuthState) -> hide again before response arrives
+    await act(async () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(async () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(async () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(result.current.coverVisible).toBe(true)
+
+    await act(async () => {
+      resolveAuth({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: false,
+        idle_timeout_seconds: 300,
+        expires_at: '2026-12-03T20:05:00Z',
+      })
+      await Promise.resolve()
+    })
+
+    expect(result.current.coverVisible).toBe(true)
+  })
+
+  it('ignores stale getAuthState resolution after hook unmounts', async () => {
+    setTabToken('unmount-tab-token')
+    let rejectAuth!: (reason: unknown) => void
+    vi.mocked(api.getAuthState).mockImplementation(
+      () =>
+        new Promise((_res, rej) => {
+          rejectAuth = rej
+        })
+    )
+
+    const { wrapper } = makeWrapper('/jobs')
+    const { unmount } = renderHook(() => useSessionLock({ idleTimeoutSeconds: 300 }), { wrapper })
+
+    await act(async () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+
+    unmount()
+
+    await act(async () => {
+      rejectAuth(new Error('network down'))
+      await Promise.resolve()
+    })
+
+    expect(mockNavigate).not.toHaveBeenCalled()
+    expect(getTabToken()).toBe('unmount-tab-token')
+  })
 })

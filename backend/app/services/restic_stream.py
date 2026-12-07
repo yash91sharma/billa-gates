@@ -24,17 +24,8 @@ the length of the run.
 import codecs
 import json
 from collections import deque
-from typing import (
-    Any,
-    Awaitable,
-    Callable,
-    Deque,
-    Dict,
-    List,
-    Optional,
-    Protocol,
-    Tuple,
-)
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
 from app.core.logging import get_logger
 
@@ -66,7 +57,7 @@ class ByteStream(Protocol):
     async def read(self, n: int = -1) -> bytes: ...
 
 
-def _format_bytes(num_bytes: object) -> Optional[str]:
+def _format_bytes(num_bytes: object) -> str | None:
     """Render a byte count for the human-readable progress line."""
     if not isinstance(num_bytes, (int, float)) or isinstance(num_bytes, bool):
         return None
@@ -81,7 +72,7 @@ def _format_bytes(num_bytes: object) -> Optional[str]:
     )
 
 
-def _number(value: object) -> Optional[float]:
+def _number(value: object) -> float | None:
     """The one type guard restic's JSON needs: a number that is not a bool.
 
     `isinstance(True, int)` is True in Python, and a bool where a byte count
@@ -108,7 +99,7 @@ def format_duration(seconds: float) -> str:
     return f"{total // 3600}h {(total % 3600) // 60}m"
 
 
-def _format_eta(seconds: object) -> Optional[str]:
+def _format_eta(seconds: object) -> str | None:
     """Render restic's `seconds_remaining` as a short ETA, or None if absent.
 
     restic omits it until it has scanned enough to estimate.
@@ -119,7 +110,7 @@ def _format_eta(seconds: object) -> Optional[str]:
     return f"eta {format_duration(value)}"
 
 
-def _format_rate(bytes_done: Optional[float], seconds_elapsed: Optional[float]) -> str:
+def _format_rate(bytes_done: float | None, seconds_elapsed: float | None) -> str:
     """Average throughput so far, or "" when there is nothing to divide.
 
     Deliberately cumulative and deliberately labelled: restic's own eta comes
@@ -171,11 +162,11 @@ class ScanState:
         # scanner managed to count, so it can pass the estimate outright. That
         # is the fingerprint of a scan that missed part of the source.
         self.exceeded: bool = False
-        self._totals: Optional[Tuple[float, float]] = None
-        self._totals_at: Optional[float] = None
-        self._bytes_done: Optional[float] = None
-        self._bytes_at: Optional[float] = None
-        self._elapsed: Optional[float] = None
+        self._totals: tuple[float, float] | None = None
+        self._totals_at: float | None = None
+        self._bytes_done: float | None = None
+        self._bytes_at: float | None = None
+        self._elapsed: float | None = None
         self._announced: bool = False
 
     @property
@@ -190,11 +181,11 @@ class ScanState:
         return self.has_totals and not self.finished
 
     @property
-    def elapsed(self) -> Optional[float]:
+    def elapsed(self) -> float | None:
         return self._elapsed
 
     @property
-    def stalled_for(self) -> Optional[float]:
+    def stalled_for(self) -> float | None:
         """Seconds since `bytes_done` last moved, once that exceeds
         :data:`STALL_SECONDS`. restic keeps quoting an eta off a decaying rate
         estimate while nothing is being read, so a stalled run looks alive."""
@@ -203,7 +194,7 @@ class ScanState:
         idle = self._elapsed - self._bytes_at
         return idle if idle >= STALL_SECONDS else None
 
-    def observe(self, status: Dict[str, Any]) -> None:
+    def observe(self, status: dict[str, Any]) -> None:
         elapsed = _number(status.get("seconds_elapsed"))
         if elapsed is not None:
             self._elapsed = elapsed
@@ -261,7 +252,7 @@ class ScanState:
         ):
             self.exceeded = True
 
-    def _finish(self, status: Dict[str, Any], reason: str) -> None:
+    def _finish(self, status: dict[str, Any], reason: str) -> None:
         self.finished = True
         if self._announced:
             return
@@ -276,7 +267,7 @@ class ScanState:
         )
 
 
-def format_progress(status: Dict[str, Any], state: Optional[ScanState] = None) -> str:
+def format_progress(status: dict[str, Any], state: ScanState | None = None) -> str:
     """Collapse one restic `message_type=status` line into a single line.
 
     Only what an operator watching a run wants to know — how far along, how
@@ -316,7 +307,7 @@ def format_progress(status: Dict[str, Any], state: Optional[ScanState] = None) -
         state = ScanState()
         state.observe(status)
 
-    parts: List[str] = []
+    parts: list[str] = []
     percent = _number(status.get("percent_done"))
 
     if state.scanning:
@@ -332,9 +323,11 @@ def format_progress(status: Dict[str, Any], state: Optional[ScanState] = None) -
 
     files_done = status.get("files_done")
     total_files = status.get("total_files")
-    if isinstance(files_done, int) and isinstance(total_files, int):
+    has_files_done = isinstance(files_done, int) and not isinstance(files_done, bool)
+    has_total_files = isinstance(total_files, int) and not isinstance(total_files, bool)
+    if has_files_done and has_total_files:
         parts.append(f"{files_done:,}/{total_files:,}{floor} files")
-    elif isinstance(files_done, int):
+    elif has_files_done:
         parts.append(f"{files_done:,} files")
 
     bytes_done = _format_bytes(status.get("bytes_done"))
@@ -413,10 +406,10 @@ class BoundedOutput:
         # use 50) cannot leave the head with nothing.
         self._tail_max = min(tail_chars, max_chars // 2)
         self._head_max = max_chars - self._tail_max
-        self._lines: List[str] = []
+        self._lines: list[str] = []
         self._chars = 0
         self._dropped = 0
-        self._tail: Deque[str] = deque()
+        self._tail: deque[str] = deque()
         self._tail_chars = 0
 
     def scrub(self, line: str) -> str:
@@ -434,7 +427,7 @@ class BoundedOutput:
         """
         if len(line) > MAX_RETAINED_LINE_CHARS:
             line = line[:MAX_RETAINED_LINE_CHARS] + "…<truncated>"
-        if force or self._chars + len(line) <= self._head_max:
+        if force or (not self._dropped and self._chars + len(line) <= self._head_max):
             self._lines.append(line)
             self._chars += len(line) + 1
             return
@@ -444,7 +437,7 @@ class BoundedOutput:
         while self._tail and self._tail_chars > self._tail_max:
             self._tail_chars -= len(self._tail.popleft()) + 1
 
-    def text(self, *, extra: Optional[str] = None) -> str:
+    def text(self, *, extra: str | None = None) -> str:
         parts = list(self._lines)
         if self._dropped:
             # Only what neither end kept is "omitted" — the tail lines are
@@ -468,8 +461,8 @@ class BackupOutputCollector:
 
     def __init__(self, password: str) -> None:
         self._out = BoundedOutput(password)
-        self.summary: Optional[Dict[str, Any]] = None
-        self.progress: Optional[str] = None
+        self.summary: dict[str, Any] | None = None
+        self.progress: str | None = None
         # The collector is the only thing that sees the whole sequence of status
         # lines, so it owns the scan state and hands it to the pure formatter.
         self.scan = ScanState()
@@ -480,7 +473,7 @@ class BackupOutputCollector:
         if not stripped:
             return
 
-        parsed: Optional[Dict[str, Any]] = None
+        parsed: dict[str, Any] | None = None
         if stripped.startswith("{"):
             try:
                 candidate: Any = json.loads(stripped)

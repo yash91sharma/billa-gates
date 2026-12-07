@@ -1459,4 +1459,83 @@ describe('JobDetail', () => {
       expect(vi.mocked(api.getJobRuns)).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('edit invalidation and double-click guards', () => {
+    it('invalidates restore instructions after saving job edits', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(<JobDetail />, { route: '/jobs/job-1' })
+      await waitFor(() => expect(vi.mocked(api.getRestoreInstructions)).toHaveBeenCalledTimes(1))
+
+      await user.click(await screen.findByRole('button', { name: /^edit$/i }))
+      const form = await screen.findByRole('form')
+      const submitBtn = Array.from(form.querySelectorAll('button')).find((b) =>
+        /save|create|submit/i.test(b.textContent ?? '')
+      )!
+      await user.click(submitBtn)
+
+      await waitFor(() => expect(vi.mocked(api.getRestoreInstructions)).toHaveBeenCalledTimes(2))
+    })
+
+    it('ignores rapid double-clicks on Run Now, Prune, and Unlock while in flight', async () => {
+      const user = userEvent.setup()
+      let resolveRun!: (v: { run_id: string }) => void
+      let resolvePrune!: (v: { run_id: string }) => void
+      let resolveUnlock!: (v: { removed: []; remaining: []; output: string }) => void
+
+      vi.mocked(api.getJobRuns).mockResolvedValue([
+        makeRun({ status: 'success', check_status: 'passed' }),
+      ])
+      vi.mocked(api.triggerRun).mockImplementation(() => new Promise((res) => (resolveRun = res)))
+      vi.mocked(api.triggerPrune).mockImplementation(
+        () => new Promise((res) => (resolvePrune = res))
+      )
+      vi.mocked(api.unlockJob).mockImplementation(() => new Promise((res) => (resolveUnlock = res)))
+
+      renderWithProviders(<JobDetail />, { route: '/jobs/job-1' })
+      const runBtn = await screen.findByRole('button', { name: /run now/i })
+      const pruneBtn = screen.getByRole('button', { name: /prune old files/i })
+      const unlockBtn = screen.getByRole('button', { name: /unlock/i })
+      await waitFor(() => expect(unlockBtn).toBeEnabled())
+
+      await user.click(runBtn)
+      await user.click(runBtn)
+      expect(api.triggerRun).toHaveBeenCalledTimes(1)
+
+      await user.click(pruneBtn)
+      await user.click(pruneBtn)
+      expect(api.triggerPrune).toHaveBeenCalledTimes(1)
+
+      await user.click(unlockBtn)
+      await user.click(unlockBtn)
+      expect(api.unlockJob).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        resolveRun({ run_id: 'r1' })
+        resolvePrune({ run_id: 'p1' })
+        resolveUnlock({ removed: [], remaining: [], output: '' })
+        await Promise.resolve()
+      })
+    })
+
+    it('ignores rapid double-submit on Integrity Check modal while in flight', async () => {
+      const user = userEvent.setup()
+      let resolveCheck!: (v: { run_id: string }) => void
+      vi.mocked(api.triggerCheck).mockImplementation(
+        () => new Promise((res) => (resolveCheck = res))
+      )
+
+      renderWithProviders(<JobDetail />, { route: '/jobs/job-1' })
+      await user.click(await screen.findByRole('button', { name: /integrity check/i }))
+      const submit = await screen.findByRole('button', { name: /run check/i })
+
+      await user.click(submit)
+      await user.click(submit)
+      expect(api.triggerCheck).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        resolveCheck({ run_id: 'chk-1' })
+        await Promise.resolve()
+      })
+    })
+  })
 })

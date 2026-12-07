@@ -8,7 +8,7 @@ import {
   PanelLeftOpen,
   Settings,
 } from 'lucide-react'
-import type { ComponentType, SVGProps } from 'react'
+import type { ComponentType, ReactElement, SVGProps } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import billaLogo from '@/assets/billa.png'
@@ -128,6 +128,45 @@ export default function Sidebar({ expanded, onToggle, onNavigate }: SidebarProps
   )
 }
 
+function CollapsedTooltip({
+  expanded,
+  label,
+  children,
+}: {
+  expanded: boolean
+  label: string
+  children: ReactElement
+}) {
+  if (expanded) {
+    return children
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function LogoutButton({ expanded, onClick }: { expanded: boolean; onClick: () => void }) {
+  return (
+    <CollapsedTooltip expanded={expanded} label="Log out">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={expanded ? undefined : 'Log out'}
+        className={cn(
+          'flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+          expanded ? 'justify-start' : 'justify-center'
+        )}
+      >
+        <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
+        {expanded && <span>Log out</span>}
+      </button>
+    </CollapsedTooltip>
+  )
+}
+
 /**
  * Footer link to the GitHub issue form.
  *
@@ -136,70 +175,33 @@ export default function Sidebar({ expanded, onToggle, onNavigate }: SidebarProps
  * mobile drawer behind it would leave the user back on a page they never asked
  * to return to.
  */
-function LogoutButton({ expanded, onClick }: { expanded: boolean; onClick: () => void }) {
-  const button = (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={expanded ? undefined : 'Log out'}
-      className={cn(
-        'flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-        expanded ? 'justify-start' : 'justify-center'
-      )}
-    >
-      <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
-      {expanded && <span>Log out</span>}
-    </button>
-  )
-
-  if (expanded) {
-    return button
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="right">Log out</TooltipContent>
-    </Tooltip>
-  )
-}
-
 function IssueLink({ expanded }: { expanded: boolean }) {
-  const link = (
-    <a
-      href={ISSUE_URL}
-      target="_blank"
-      // noopener is the security half (the new tab must not get `window.opener`
-      // back into this app); noreferrer keeps the referrer off the request.
-      rel="noopener noreferrer"
-      aria-label={expanded ? undefined : ISSUE_A11Y_LABEL}
-      className={cn(
-        'flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-        expanded ? 'justify-start' : 'justify-center'
-      )}
-    >
-      <GitHubIcon className="h-5 w-5 shrink-0" />
-      {expanded && (
-        <>
-          <span>{ISSUE_LABEL}</span>
-          {/* The icon is the sighted affordance for "leaves this app"; the
-              sentence is the same promise for a screen reader. */}
-          <span className="sr-only">on GitHub (opens in a new tab)</span>
-          <ExternalLink className="ml-auto h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
-        </>
-      )}
-    </a>
-  )
-
-  if (expanded) {
-    return link
-  }
-
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{link}</TooltipTrigger>
-      <TooltipContent side="right">{ISSUE_LABEL}</TooltipContent>
-    </Tooltip>
+    <CollapsedTooltip expanded={expanded} label={ISSUE_LABEL}>
+      <a
+        href={ISSUE_URL}
+        target="_blank"
+        // noopener is the security half (the new tab must not get `window.opener`
+        // back into this app); noreferrer keeps the referrer off the request.
+        rel="noopener noreferrer"
+        aria-label={expanded ? undefined : ISSUE_A11Y_LABEL}
+        className={cn(
+          'flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+          expanded ? 'justify-start' : 'justify-center'
+        )}
+      >
+        <GitHubIcon className="h-5 w-5 shrink-0" />
+        {expanded && (
+          <>
+            <span>{ISSUE_LABEL}</span>
+            {/* The icon is the sighted affordance for "leaves this app"; the
+                sentence is the same promise for a screen reader. */}
+            <span className="sr-only">on GitHub (opens in a new tab)</span>
+            <ExternalLink className="ml-auto h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
+          </>
+        )}
+      </a>
+    </CollapsedTooltip>
   )
 }
 
@@ -224,38 +226,29 @@ interface NavItemLinkProps {
 
 function NavItemLink({ item, expanded, onNavigate }: NavItemLinkProps) {
   const Icon = item.icon
-  const link = (
-    <NavLink
-      to={item.to}
-      end={!item.matchChildren}
-      onClick={onNavigate}
-      aria-label={expanded ? undefined : item.label}
-      className={({ isActive }) =>
-        cn(
-          'flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors',
-          expanded ? 'justify-start' : 'justify-center',
-          isActive
-            ? 'bg-primary/10 text-primary'
-            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-        )
-      }
-    >
-      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-      {expanded && <span>{item.label}</span>}
-    </NavLink>
-  )
-
-  if (expanded) {
-    return link
-  }
-
   // Collapsed rail: the label is the only thing identifying an icon, and the
   // native `title=` this used to rely on appears about a second late, in the
   // browser's own styling, disagreeing with every other tooltip in the app.
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{link}</TooltipTrigger>
-      <TooltipContent side="right">{item.label}</TooltipContent>
-    </Tooltip>
+    <CollapsedTooltip expanded={expanded} label={item.label}>
+      <NavLink
+        to={item.to}
+        end={!item.matchChildren}
+        onClick={onNavigate}
+        aria-label={expanded ? undefined : item.label}
+        className={({ isActive }) =>
+          cn(
+            'flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors',
+            expanded ? 'justify-start' : 'justify-center',
+            isActive
+              ? 'bg-primary/10 text-primary'
+              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          )
+        }
+      >
+        <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+        {expanded && <span>{item.label}</span>}
+      </NavLink>
+    </CollapsedTooltip>
   )
 }

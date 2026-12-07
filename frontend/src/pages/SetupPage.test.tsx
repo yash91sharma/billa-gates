@@ -1,9 +1,10 @@
+import { fireEvent } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SetupPage from './SetupPage'
 import * as api from '../lib/api'
 import { clearTabToken, getTabToken } from '../lib/auth'
-import { renderWithProviders, screen, userEvent, waitFor } from '../test/utils'
+import { act, renderWithProviders, screen, userEvent, waitFor } from '../test/utils'
 
 vi.mock('../lib/api')
 
@@ -83,6 +84,30 @@ describe('SetupPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/setup token is not correct/i)).toBeInTheDocument()
+    })
+  })
+
+  it('ignores concurrent submits while setupBegin is in flight', async () => {
+    let resolveBegin!: (v: Awaited<ReturnType<typeof api.setupBegin>>) => void
+    vi.mocked(api.setupBegin).mockImplementation(() => new Promise((res) => (resolveBegin = res)))
+
+    const user = userEvent.setup()
+    const { container } = renderWithProviders(<SetupPage />, { route: '/setup' })
+    await waitFor(() => expect(screen.getByLabelText(/setup token/i)).toBeInTheDocument())
+
+    await user.type(screen.getByLabelText(/setup token/i), 'one-time-token')
+    const form = container.querySelector('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+
+    expect(api.setupBegin).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      resolveBegin({
+        totp_secret: 'JBSWY3DPEHPK3PXP',
+        otpauth_uri: 'otpauth://totp/Billa-Gates:admin?secret=JBSWY3DPEHPK3PXP',
+        qr_svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+      })
+      await Promise.resolve()
     })
   })
 })

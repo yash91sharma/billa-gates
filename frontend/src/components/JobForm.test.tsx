@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { BackupJob } from '../lib/types'
 import JobForm from './JobForm'
 
@@ -996,6 +997,67 @@ describe('JobForm', () => {
           no_scan: true,
           pack_size: 128,
           read_concurrency: 2,
+        })
+      )
+    })
+  })
+
+  describe('SPA navigation links inside a router', () => {
+    it('navigates conflict link via React Router without full-page reload', async () => {
+      const user = userEvent.setup()
+      render(
+        <MemoryRouter initialEntries={['/jobs']}>
+          <Routes>
+            <Route
+              path="/jobs"
+              element={
+                <JobForm
+                  onSubmit={vi.fn()}
+                  conflictingJob={{ id: 'other-id', name: 'Other Job' }}
+                />
+              }
+            />
+            <Route path="/jobs/:id" element={<div>Other Job Page</div>} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      await user.click(screen.getByRole('link', { name: 'Other Job' }))
+      expect(await screen.findByText('Other Job Page')).toBeInTheDocument()
+    })
+
+    it('navigates Rename destination tool link via React Router without full-page reload', async () => {
+      const user = userEvent.setup()
+      render(
+        <MemoryRouter initialEntries={['/jobs/job-uuid']}>
+          <Routes>
+            <Route path="/jobs/:id" element={<JobForm job={baseJob} onSubmit={vi.fn()} />} />
+            <Route path="/settings" element={<div>Settings Page</div>} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      await user.click(screen.getByRole('link', { name: /rename destination tool/i }))
+      expect(await screen.findByText('Settings Page')).toBeInTheDocument()
+    })
+  })
+
+  describe('numeric parsing safety', () => {
+    it('parses leading-zero decimals in base 10 and never submits NaN', async () => {
+      const onSubmit = vi.fn()
+      const user = userEvent.setup()
+      render(<JobForm onSubmit={onSubmit} sourceMounts={['m']} destinationMounts={['d']} />)
+
+      await user.click(screen.getByRole('button', { name: /retention policy/i }))
+      await user.type(screen.getByLabelText(/keep last/i), '08')
+      await user.type(screen.getByLabelText(/pack size/i), '08')
+      await user.type(screen.getByLabelText(/name/i), 'Test Job')
+      await user.click(screen.getByRole('button', { name: /save|create|submit/i }))
+
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          retain_keep_last: 8,
+          pack_size: 8,
         })
       )
     })
