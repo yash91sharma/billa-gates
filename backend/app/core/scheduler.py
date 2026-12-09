@@ -16,6 +16,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import select
+from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.auth import sessions as auth_sessions
@@ -131,14 +132,14 @@ async def start_scheduler() -> None:
                 run.check_status = CheckStatus.skipped
 
         # ── 4. Clean up non-running rows with null check_status ───────────────
-        null_check = await session.execute(
-            select(BackupRun).where(
+        await session.execute(
+            sa_update(BackupRun)
+            .where(
                 BackupRun.status != RunStatus.running,
                 BackupRun.check_status.is_(None),
             )
+            .values(check_status=CheckStatus.skipped)
         )
-        for run in null_check.scalars().all():
-            run.check_status = CheckStatus.skipped
 
         # ── 5. Load enabled jobs ──────────────────────────────────────────────
         enabled_jobs = await session.execute(
@@ -154,7 +155,7 @@ async def start_scheduler() -> None:
     registered = 0
     for job in jobs:
         try:
-            _register_job(job)
+            register_job(job, require_running=False)
             registered += 1
         except Exception as exc:
             logger.error(
@@ -213,12 +214,6 @@ def remove_job(job_id: str) -> None:
         logger.info("scheduler removed job_id=%s", job_id)
     except JobLookupError:
         pass
-
-
-@log_call
-def _register_job(job: BackupJob) -> None:
-    """Add a single BackupJob to the scheduler at startup."""
-    register_job(job, require_running=False)
 
 
 @log_call

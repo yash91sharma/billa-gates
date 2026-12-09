@@ -54,6 +54,7 @@ ADMIN_DISPLAY_NAME = "Billa-Gates Admin"
 
 ChallengeKind = Literal["register", "login"]
 
+_VALID_TRANSPORTS: frozenset[str] = frozenset(t.value for t in AuthenticatorTransport)
 _DOMAIN_RE = re.compile(
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
@@ -256,7 +257,7 @@ async def begin_registration(
             transports=[
                 AuthenticatorTransport(item)
                 for item in (row.transports or [])
-                if item in {t.value for t in AuthenticatorTransport}
+                if item in _VALID_TRANSPORTS
             ],
         )
         for row in existing

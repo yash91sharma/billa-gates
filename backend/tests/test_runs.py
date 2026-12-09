@@ -121,6 +121,38 @@ async def test_recent_runs_includes_job_name(client, engine):
     assert run["job_name"] == "Test Job"
 
 
+async def test_summary_queries_defer_large_output_columns(client, engine):
+    """List endpoints must not SELECT large text output blobs from SQLite."""
+    from sqlalchemy import event
+
+    job_id = await _create_job(client)
+    await _insert_run(engine, job_id, backup_output="X" * 1024, error_output="Y" * 1024)
+
+    queries: list[str] = []
+
+    def _capture(_conn, _cursor, statement, *_args):
+        queries.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _capture)
+    try:
+        assert (await client.get("/api/runs/recent")).status_code == 200
+        assert (await client.get(f"/api/jobs/{job_id}/runs")).status_code == 200
+        assert (await client.get("/api/jobs")).status_code == 200
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _capture)
+
+    run_selects = [q for q in queries if "FROM backup_runs" in q]
+    assert run_selects
+    for sql in run_selects:
+        for col in (
+            "backup_output",
+            "error_output",
+            "prune_error_output",
+            "check_error_output",
+        ):
+            assert col not in sql, f"Summary query unexpectedly selected {col}: {sql}"
+
+
 async def test_recent_runs_includes_check_status(client, engine):
     from app.db.models import CheckStatus
 

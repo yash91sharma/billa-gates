@@ -589,6 +589,37 @@ def test_collector_carries_scan_state_across_status_lines():
     assert "scanning" not in (collector.progress or "")
 
 
+def test_collector_formats_progress_lazily():
+    """Status lines arrive at 6-50 Hz; formatting happens only on read/flush."""
+    from unittest.mock import patch
+
+    import app.services.restic_stream as stream_mod
+
+    collector = BackupOutputCollector(password="")
+    with patch.object(
+        stream_mod, "format_progress", wraps=stream_mod.format_progress
+    ) as spy:
+        for i in range(1, 51):
+            collector.feed(
+                json.dumps(
+                    {
+                        "message_type": "status",
+                        "percent_done": i / 50,
+                        "total_bytes": 1000,
+                        "bytes_done": i * 20,
+                        "seconds_elapsed": i,
+                        "seconds_remaining": 50 - i,
+                    }
+                )
+            )
+        assert spy.call_count == 0
+        first = collector.progress
+        second = collector.progress
+        assert first == second
+        assert "100%" in (first or "")
+        assert spy.call_count == 1
+
+
 def test_collector_captures_and_retains_the_summary():
     collector = BackupOutputCollector(password="")
     collector.feed(BACKUP_SUMMARY)

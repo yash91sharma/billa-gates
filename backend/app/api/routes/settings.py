@@ -1,5 +1,6 @@
 """FastAPI routes for AppSettings, restic update checks, and health."""
 
+import httpx
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -22,19 +23,15 @@ logger = get_logger(__name__)
 router = APIRouter(tags=["settings"])
 health_router = APIRouter(tags=["health"])
 
-# GitHub releases API endpoint for restic.
 _GITHUB_RESTIC_URL = "https://api.github.com/repos/restic/restic/releases/latest"
 
 
 @log_call
 async def _get_or_create_settings(session: AsyncSession) -> AppSettings:
-    """Return AppSettings(id=1), creating it with defaults if it does not exist."""
+    """Return AppSettings(id=1), creating it with defaults if absent."""
     settings = await session.get(AppSettings, 1)
     if settings is None:
-        settings = AppSettings(
-            id=1,
-            default_job_timeout_hours=24,
-        )
+        settings = AppSettings(id=1, default_job_timeout_hours=24)
         session.add(settings)
         try:
             await session.commit()
@@ -51,9 +48,8 @@ async def _get_or_create_settings(session: AsyncSession) -> AppSettings:
 async def get_settings(
     session: AsyncSession = Depends(get_session),
 ) -> SettingsResponse:
-    """Return the current AppSettings, creating the singleton row if needed."""
-    settings = await _get_or_create_settings(session)
-    return SettingsResponse.model_validate(settings)
+    """Return AppSettings, creating the singleton row if needed."""
+    return SettingsResponse.model_validate(await _get_or_create_settings(session))
 
 
 @router.put("/settings", response_model=SettingsResponse)
@@ -64,17 +60,8 @@ async def update_settings(
 ) -> SettingsResponse:
     """Upsert AppSettings."""
     settings = await _get_or_create_settings(session)
-
-    settings.notify_on_start = body.notify_on_start
-    settings.notify_on_success = body.notify_on_success
-    settings.notify_on_failure = body.notify_on_failure
-    settings.notify_on_warning = body.notify_on_warning
-    settings.notify_on_verification = body.notify_on_verification
-    settings.default_job_timeout_hours = body.default_job_timeout_hours
-    settings.keep_last_runs = body.keep_last_runs
-    settings.auto_unlock = body.auto_unlock
-    settings.metadata_timeout_seconds = body.metadata_timeout_seconds
-
+    for field, value in body.model_dump().items():
+        setattr(settings, field, value)
     await session.commit()
     logger.info(
         "app settings updated timeout_hours=%s keep_last_runs=%s",
@@ -89,12 +76,9 @@ async def update_settings(
 async def restic_update_check(
     session: AsyncSession = Depends(get_session),
 ) -> ResticUpdateCheck:
-    """Compare the installed restic version against the latest GitHub release."""
-    import httpx
-
+    """Compare installed restic version against latest GitHub release."""
     settings = await session.get(AppSettings, 1)
     current = settings.restic_version if settings else None
-
     if current is None:
         return ResticUpdateCheck(current=None, latest=None, update_available=None)
 
@@ -109,12 +93,10 @@ async def restic_update_check(
         logger.warning("restic update check failed: %s", exc)
         return ResticUpdateCheck(current=current, latest=None, update_available=None)
 
-    update_available = None if latest is None else (latest != current)
-
     return ResticUpdateCheck(
         current=current,
         latest=latest,
-        update_available=update_available,
+        update_available=None if latest is None else (latest != current),
     )
 
 
@@ -123,7 +105,6 @@ async def restic_update_check(
 async def health(session: AsyncSession = Depends(get_session)) -> HealthResponse:
     """Return scheduler state, restic version, and DB liveness."""
     scheduler_running = scheduler_module.scheduler.running
-
     restic_version: str | None = None
     try:
         await session.execute(text("SELECT 1"))

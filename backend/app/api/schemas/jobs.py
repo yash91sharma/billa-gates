@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from apscheduler.triggers.cron import CronTrigger
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -12,45 +12,28 @@ from app.api.schemas.base import UTCDateTime, validate_label
 from app.core.time import utcnow_aware
 from app.db.models import CheckMode, CompressionMode, ScheduleType
 
-# Preserved alias for internal callers/tests.
-_validate_label = validate_label
-
 _INTERVAL_RE = re.compile(r"^([1-9][0-9]*)(h|d|m)$")
-
-# Minimum cron interval: 1 hour (3600 seconds).
 _MIN_CRON_INTERVAL_SECONDS = 3600
-
-# Minimum interval schedule value in minutes.
 _MIN_INTERVAL_MINUTES = 5
 
-# ── Limits restic itself imposes ─────────────────────────────────────────────
-#
-# A value restic refuses has to be caught here, not stored and then blown up on
-# every run: a rejected --pack-size fails the whole backup, and a rejected
-# --keep-within fails `restic forget` while the run still reports success — so
-# retention silently stops applying and the repo grows forever. Verified
-# against restic 0.19.1 — every limit below is unchanged from 0.18.1, rejected
-# with the same messages.
-
-# "pack size smaller than minimum of 4 MiB" / "larger than limit of 128 MiB".
+# Restic-imposed limits (verified against restic 0.19.1).
 _PACK_SIZE_MIN_MIB = 4
 _PACK_SIZE_MAX_MIB = 128
-
-# `--keep-within*` durations: one or more <integer><unit> pairs, units y/m/d/h,
-# lowercase, no separators. Order and repeats are allowed by restic ('3h2y' and
-# '1d1d' both parse); weeks are not a unit, and a bare number is rejected with
-# "no unit found after number".
 _KEEP_WITHIN_RE = re.compile(r"^(?:\d+[ymdh])+$")
-
-# Not a restic limit: the run timeout drives asyncio.wait_for, so 0/negative
-# would abort a run instantly. The ceiling matches AppSettings'
-# default_job_timeout_hours (1 week).
 _MIN_TIMEOUT_HOURS = 1
 _MAX_TIMEOUT_HOURS = 168
 
+RetainCount = Annotated[int | None, Field(default=None, ge=1, le=9999)]
+PackSizeMiB = Annotated[
+    int | None, Field(default=None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
+]
+TimeoutHours = Annotated[
+    int | None, Field(default=None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS)
+]
+SubsetPercent = Annotated[int | None, Field(default=None, ge=1, le=100)]
+
 
 def _validate_keep_within(value: str, field_name: str) -> str:
-    """Validate one `--keep-within*` value against restic's duration parser."""
     if not _KEEP_WITHIN_RE.fullmatch(value):
         raise ValueError(
             f"{field_name} must be a restic duration: one or more "
@@ -62,11 +45,7 @@ def _validate_keep_within(value: str, field_name: str) -> str:
 
 
 def validate_schedule_value(schedule_type: ScheduleType, schedule_value: str) -> None:
-    """Validate schedule_value against schedule_type rules.
-
-    Interval: must match r'^([1-9][0-9]*)(h|d|m)$'; minimum 5 minutes.
-    Cron: must be a valid crontab expression; minimum hourly frequency.
-    """
+    """Validate schedule_value against schedule_type rules (5m interval, 1h cron)."""
     if schedule_type == ScheduleType.interval:
         m = _INTERVAL_RE.match(schedule_value)
         if not m:
@@ -79,50 +58,35 @@ def validate_schedule_value(schedule_type: ScheduleType, schedule_value: str) ->
             raise ValueError(f"Minimum interval is {_MIN_INTERVAL_MINUTES} minutes")
 
     elif schedule_type == ScheduleType.cron:
-        # apscheduler lacks type stubs; trigger and its methods are Any here.
         cron: Any = CronTrigger
         try:
             trigger: Any = cron.from_crontab(schedule_value)
         except Exception:
             raise ValueError(f"Invalid cron expression: {schedule_value!r}")
 
-        # Enforce hourly-or-less-frequent by checking the gap between the
-        # next two fire times.
         now = utcnow_aware()
         t1: datetime | None = trigger.get_next_fire_time(None, now)
         if t1 is not None:
             t2: datetime | None = trigger.get_next_fire_time(t1, t1)
-            if t2 is not None:
-                gap: float = (t2 - t1).total_seconds()
-                if gap < _MIN_CRON_INTERVAL_SECONDS:
-                    raise ValueError(
-                        "Cron schedule fires more than once per hour; "
-                        "minimum allowed frequency is hourly"
-                    )
+            if (
+                t2 is not None
+                and (t2 - t1).total_seconds() < _MIN_CRON_INTERVAL_SECONDS
+            ):
+                raise ValueError(
+                    "Cron schedule fires more than once per hour; "
+                    "minimum allowed frequency is hourly"
+                )
 
 
-_validate_schedule_value = validate_schedule_value
+class _JobOptionFields(BaseModel):
+    """Shared optional retention, backup, and check fields for JobCreate & JobUpdate."""
 
-
-class JobCreate(BaseModel):
-    """Fields required (or optionally provided) when creating a BackupJob."""
-
-    # --- Core identity ---
-    name: str = Field(max_length=128)
-    source_label: str
-    destination_label: str
-    restic_password: str
-    schedule_type: ScheduleType
-    schedule_value: str
-    enabled: bool = True
-
-    # --- Retention policy ---
-    retain_keep_last: int | None = Field(None, ge=1, le=9999)
-    retain_keep_hourly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_daily: int | None = Field(None, ge=1, le=9999)
-    retain_keep_weekly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_monthly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_yearly: int | None = Field(None, ge=1, le=9999)
+    retain_keep_last: RetainCount = None
+    retain_keep_hourly: RetainCount = None
+    retain_keep_daily: RetainCount = None
+    retain_keep_weekly: RetainCount = None
+    retain_keep_monthly: RetainCount = None
+    retain_keep_yearly: RetainCount = None
     retain_keep_within: str | None = None
     retain_keep_within_hourly: str | None = None
     retain_keep_within_daily: str | None = None
@@ -130,27 +94,17 @@ class JobCreate(BaseModel):
     retain_keep_within_monthly: str | None = None
     retain_keep_within_yearly: str | None = None
 
-    # --- Backup options ---
     exclude_patterns: list[str] | None = None
-    exclude_caches: bool = False
     exclude_if_present: list[str] | None = None
-    one_file_system: bool = False
-    no_scan: bool = False
     tags: list[str] | None = None
     compression: CompressionMode | None = None
-    pack_size: int | None = Field(None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
+    pack_size: PackSizeMiB = None
     read_concurrency: int | None = Field(None, ge=1)
-    timeout_hours: int | None = Field(
-        None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
-    )
+    timeout_hours: TimeoutHours = None
 
-    # --- Integrity verification ---
-    check_enabled: bool = False
     check_mode: CheckMode | None = None
-    check_subset_percent: int | None = Field(None, ge=1, le=100)
-    check_timeout_hours: int | None = Field(
-        None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
-    )
+    check_subset_percent: SubsetPercent = None
+    check_timeout_hours: TimeoutHours = None
 
     @field_validator(
         "retain_keep_within",
@@ -164,42 +118,36 @@ class JobCreate(BaseModel):
     def validate_keep_within(cls, v: str | None, info: ValidationInfo) -> str | None:
         return v if v is None else _validate_keep_within(v, info.field_name or "value")
 
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, v: str) -> str:
-        return _validate_label(v, "name")
 
-    @field_validator("source_label")
-    @classmethod
-    def validate_source_label(cls, v: str) -> str:
-        return _validate_label(v, "source_label")
+class JobCreate(_JobOptionFields):
+    """Fields required (or optional) when creating a BackupJob."""
 
-    @field_validator("destination_label")
+    name: str = Field(max_length=128)
+    source_label: str
+    destination_label: str
+    restic_password: str
+    schedule_type: ScheduleType
+    schedule_value: str
+    enabled: bool = True
+
+    exclude_caches: bool = False
+    one_file_system: bool = False
+    no_scan: bool = False
+    check_enabled: bool = False
+
+    @field_validator("name", "source_label", "destination_label")
     @classmethod
-    def validate_destination_label(cls, v: str) -> str:
-        return _validate_label(v, "destination_label")
+    def validate_path_labels(cls, v: str, info: ValidationInfo) -> str:
+        return validate_label(v, info.field_name or "value")
 
     @model_validator(mode="after")
     def validate_schedule(self) -> "JobCreate":
-        """Validate schedule_value against the chosen schedule_type."""
-        _validate_schedule_value(self.schedule_type, self.schedule_value)
+        validate_schedule_value(self.schedule_type, self.schedule_value)
         return self
 
 
-class JobUpdate(BaseModel):
-    """Partial update for a BackupJob — every field is optional.
-
-    The route applies ``model_dump(exclude_unset=True)``: a field absent from
-    the payload keeps its stored value; an explicit null clears a nullable
-    field (nulls on non-nullable columns are rejected at the route).
-    restic_password is the one exception — both absent and null mean "keep
-    the stored password" (it is never echoed to the client, so the edit form
-    cannot round-trip it).
-
-    destination_label immutability, password immutability after a successful
-    run, and schedule validation against the merged (stored + updated) pair
-    are enforced at the route layer, where the stored values are available.
-    """
+class JobUpdate(_JobOptionFields):
+    """Partial update for a BackupJob — every field is optional."""
 
     name: str | None = Field(None, max_length=128)
     source_label: str | None = None
@@ -209,65 +157,15 @@ class JobUpdate(BaseModel):
     schedule_value: str | None = None
     enabled: bool | None = None
 
-    retain_keep_last: int | None = Field(None, ge=1, le=9999)
-    retain_keep_hourly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_daily: int | None = Field(None, ge=1, le=9999)
-    retain_keep_weekly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_monthly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_yearly: int | None = Field(None, ge=1, le=9999)
-    retain_keep_within: str | None = None
-    retain_keep_within_hourly: str | None = None
-    retain_keep_within_daily: str | None = None
-    retain_keep_within_weekly: str | None = None
-    retain_keep_within_monthly: str | None = None
-    retain_keep_within_yearly: str | None = None
-
-    exclude_patterns: list[str] | None = None
     exclude_caches: bool | None = None
-    exclude_if_present: list[str] | None = None
     one_file_system: bool | None = None
     no_scan: bool | None = None
-    tags: list[str] | None = None
-    compression: CompressionMode | None = None
-    pack_size: int | None = Field(None, ge=_PACK_SIZE_MIN_MIB, le=_PACK_SIZE_MAX_MIB)
-    read_concurrency: int | None = Field(None, ge=1)
-    timeout_hours: int | None = Field(
-        None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
-    )
-
     check_enabled: bool | None = None
-    check_mode: CheckMode | None = None
-    check_subset_percent: int | None = Field(None, ge=1, le=100)
-    check_timeout_hours: int | None = Field(
-        None, ge=_MIN_TIMEOUT_HOURS, le=_MAX_TIMEOUT_HOURS
-    )
 
-    @field_validator(
-        "retain_keep_within",
-        "retain_keep_within_hourly",
-        "retain_keep_within_daily",
-        "retain_keep_within_weekly",
-        "retain_keep_within_monthly",
-        "retain_keep_within_yearly",
-    )
+    @field_validator("name", "source_label", "destination_label")
     @classmethod
-    def validate_keep_within(cls, v: str | None, info: ValidationInfo) -> str | None:
-        return v if v is None else _validate_keep_within(v, info.field_name or "value")
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, v: str | None) -> str | None:
-        return v if v is None else _validate_label(v, "name")
-
-    @field_validator("source_label")
-    @classmethod
-    def validate_source_label(cls, v: str | None) -> str | None:
-        return v if v is None else _validate_label(v, "source_label")
-
-    @field_validator("destination_label")
-    @classmethod
-    def validate_destination_label(cls, v: str | None) -> str | None:
-        return v if v is None else _validate_label(v, "destination_label")
+    def validate_path_labels(cls, v: str | None, info: ValidationInfo) -> str | None:
+        return v if v is None else validate_label(v, info.field_name or "value")
 
 
 class RunSummarySchema(BaseModel):
@@ -296,17 +194,11 @@ class RunSummarySchema(BaseModel):
     total_bytes_processed: int | None = None
     prune_status: str | None = None
     check_status: str | None = None
-    # Populated only for /runs/recent responses (joined from BackupJob).
     job_name: str | None = None
 
 
 class SnapshotResponse(BaseModel):
-    """Snapshot record sourced live from restic.
-
-    Restic is the source of truth — there is no DB row to attach an internal
-    UUID, run linkage, or `captured_at` to. The `BackupRun.snapshot_id`
-    column links runs to their snapshot via this `snapshot_id`.
-    """
+    """Snapshot record sourced live from restic."""
 
     snapshot_id: str
     snapshot_time: UTCDateTime
@@ -317,12 +209,7 @@ class SnapshotResponse(BaseModel):
 
 
 class JobResponse(BaseModel):
-    """Full job record returned by all job endpoints.
-
-    restic_password is always None — it is never exposed via the API.
-    next_run_time and last_run are computed at request time and injected by
-    the route helpers.
-    """
+    """Full job record returned by job endpoints (`restic_password` always None)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -367,27 +254,16 @@ class JobResponse(BaseModel):
     created_at: UTCDateTime
     updated_at: UTCDateTime
 
-    # Computed fields injected by the route layer.
     next_run_time: UTCDateTime | None = None
     last_run: RunSummarySchema | None = None
 
 
 class JobCommandResponse(BaseModel):
-    """One restic command a backup run of this job issues.
-
-    Assembled by app/services/job_commands.py from the same builders the
-    runner execs, so the page and the pipeline cannot disagree. `command` is
-    None when the job's configuration turns the step off entirely (no
-    retention policy, for instance) — the UI must then say the step does not
-    run rather than print a command that never executes.
-    """
+    """One restic command generated for the Job detail Commands tab."""
 
     step: str
     title: str
     description: str
-    # "backup_run" (issued by a backup run itself) or "on_demand" (issued only
-    # when the operator clicks Prune / Integrity Check / Unlock). The UI must
-    # keep the two apart — nothing in the second group ever runs on a schedule.
     group: str
     runs: bool
     condition: str | None = None
@@ -397,47 +273,27 @@ class JobCommandResponse(BaseModel):
 
 
 class RestoreInstructionsResponse(BaseModel):
-    """How to restore this job's backups by hand. The app never restores.
+    """Shell-quoted manual restore commands for the Job detail Restore card."""
 
-    Built by `job_commands.build_restore_instructions`. Every command is
-    shell-quoted by the backend and must be rendered verbatim: the card used to
-    assemble them in the frontend and printed an unquoted repository path. The
-    host-side commands contain `drive_placeholder` and `target_placeholder`,
-    which the operator replaces; the card explains each one.
-    """
-
-    # The folder at the top level of the backup drive that is this job's
-    # repository, and what restic keeps inside it.
     repository_folder: str
     repository_contents: list[str]
-    # The marker file at the top level of the drive (the sentinel every run
-    # checks for), so the operator can tell they have the right drive.
     drive_marker: str
     destination_label: str
-    # Paths as the app's container sees them.
     destination_path: str
     repository_path: str
-    # The path inside every snapshot (`latest:<snapshot_path>`).
     snapshot_path: str
     drive_placeholder: str
     target_placeholder: str
-    # `<drive_placeholder>:<destination_path>`, as it appears in docker-compose.yml.
     compose_mapping: str
     restore_root: str
     restore_root_mounted: bool
     linux_commands: list[str]
     desktop_commands: list[str]
-    # Empty unless a folder is mounted at `restore_root`.
     container_commands: list[str]
 
 
 class LockInfo(BaseModel):
-    """One restic lock, described for the operator.
-
-    Everything but the id is optional: this describes locks that have just been
-    deleted, and a lock restic could not describe was still removed. Naming it
-    by id beats dropping it from the report.
-    """
+    """One restic lock described for the operator."""
 
     id: str
     short_id: str
@@ -450,14 +306,7 @@ class LockInfo(BaseModel):
 
 
 class UnlockResponse(BaseModel):
-    """What the Unlock button actually did.
-
-    `removed` and `remaining` are computed by listing the repository's locks on
-    both sides of the unlock, never from restic's exit code — `restic unlock`
-    exits 0 whether it deleted every lock or none of them, which is how this
-    endpoint used to report success while the repository stayed locked and
-    every subsequent run failed.
-    """
+    """Locks removed vs remaining around `restic unlock --remove-all`."""
 
     removed: list[LockInfo]
     remaining: list[LockInfo]
@@ -468,8 +317,8 @@ class JobCheckRequest(BaseModel):
     """Payload to trigger a manual integrity check."""
 
     check_mode: CheckMode = CheckMode.structural
-    check_subset_percent: int | None = Field(None, ge=1, le=100)
-    timeout_hours: int | None = Field(None, ge=1, le=168)
+    check_subset_percent: SubsetPercent = None
+    timeout_hours: TimeoutHours = None
 
     @model_validator(mode="after")
     def validate_subset_percent(self) -> "JobCheckRequest":
@@ -481,13 +330,9 @@ class JobCheckRequest(BaseModel):
 
 
 class TriggerRunResponse(BaseModel):
-    """Response returned by manual backup, prune, and check triggers."""
-
     run_id: str
 
 
 class JobToggleResponse(BaseModel):
-    """Response returned by POST /api/jobs/{id}/enable and /disable."""
-
     id: str
     enabled: bool

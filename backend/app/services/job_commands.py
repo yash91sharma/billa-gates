@@ -1,37 +1,8 @@
-"""The exact restic commands a job causes, for the Job detail page.
+"""Generate exact restic command previews and manual restore instructions.
 
-Two groups:
-
-* ``backup_run`` — what one backup run issues, in pipeline order. This is the
-  set a schedule fires unattended, so it is the one an operator needs to be
-  able to check before trusting it with their data.
-* ``on_demand`` — what the Prune, Integrity Check and Unlock buttons issue.
-  Same repository, same job, but nothing here ever happens on a schedule; the
-  UI keeps them visibly apart for that reason.
-
-Everything is assembled from the same functions the runners use:
-``restic.build_*_args`` (the argv every wrapper execs),
-``backup_runner.build_backup_kwargs`` / ``build_retention_kwargs`` (the job
-fields the pipeline passes), and ``repository.build_repo_path`` /
-``backup_runner.build_source_path`` (the paths it reads and writes). Nothing
-in this module may describe a command in its own words — a preview built from
-a parallel copy of the flag logic silently stops matching reality the first
-time a flag is added, and an operator acting on a wrong exclude or retention
-list finds out only after data is gone.
-
-Two properties are pinned by tests/test_job_commands.py and must stay true:
-the argv of every step matches what ``create_subprocess_exec`` is actually
-called with, *and* the set of steps here matches the set of commands the
-pipelines actually spawn. The second is what makes "these are all the
-commands" a safe thing for the page to imply — add a restic call to a runner
-and the test fails until it is listed here.
-
-The preview is derived on every request rather than stored, so an edit to the
-job is reflected immediately.
-
-The restore instructions at the bottom of this module are a different kind of
-command: ones the app never runs, handed to an operator to type by hand. See
-``build_restore_instructions``.
+Commands are assembled from the same builders the runners execute
+(`restic.build_*_args`, `backup_runner.build_*_kwargs`, `repository.build_repo_path`)
+so the UI Commands tab cannot drift from reality.
 """
 
 import os
@@ -394,40 +365,12 @@ def build_job_commands(
 
 
 # ── Restore instructions ─────────────────────────────────────────────────────
-#
-# Billa-Gates never restores: the operator runs restic by hand, often after
-# something has already gone wrong, and sometimes on a computer where this app
-# is not running at all. These are the only commands the app hands someone to
-# type, so they are built here, shell-quoted, from the same path builders the
-# backups use, and never assembled in the frontend. The card used to be a
-# template there, which printed an unquoted repository path (a job named
-# "Documents Offsite" became "repository does not exist") and a relative
-# `--target ./restored` that resolved to the container's own disk.
-#
-# They are never executed by the app, so they don't go through
-# `restic.build_*_args()` and aren't part of the Commands-tab parity tests:
-# there is no runner to drift from. What they must agree with is the layout the
-# backups write, which is why every path comes from `build_repo_path` and
-# `build_source_path`.
 
-# Where the app's container sees a restore target. The app never creates it: the
-# operator maps a host folder here in docker-compose.yml. Without that mount a
-# restore inside the container lands on the container's own disk and is lost
-# when the container is recreated, so the in-container commands are withheld.
 RESTORE_ROOT: str = "/restore"
-
-# The app cannot know where a drive is mounted on the host, or on another
-# computer, so the host-side commands carry placeholders and the card says what
-# to put in their place.
 DRIVE_PLACEHOLDER: str = "/path/to/backup-drive"
 TARGET_PLACEHOLDER: str = "/path/to/empty-folder"
-
-# The container_name in the README's compose file; the card says to use yours.
 CONTAINER_NAME: str = "billa-gates"
 
-# restic's repository layout, so the operator can confirm they are pointing at
-# the right folder before typing a password into it. Recorded from a repository
-# this app created (restic 0.19.1).
 REPOSITORY_CONTENTS: list[str] = [
     "config",
     "data/",
@@ -439,18 +382,7 @@ REPOSITORY_CONTENTS: list[str] = [
 
 
 def _restore_argvs(repo: str, snapshot_ref: str, target: str) -> list[list[str]]:
-    """List the snapshots, then restore one into `target`.
-
-    `-r` rather than an `export RESTIC_REPOSITORY=` line: it survives `sudo`,
-    which drops exported variables on most Linux systems. No password: restic
-    prompts for it, so a password containing spaces, `&` or `$` cannot be
-    mis-quoted and does not end up in shell history.
-
-    `<snapshot>:<path>` restores the contents of that path straight into the
-    target, rather than under `<target>/sources/<label>/...`; verified on
-    restic 0.16.5, 0.17.0, 0.18.1 and 0.19.1. `--sparse` keeps sparse files,
-    such as VM images, from coming back fully allocated.
-    """
+    """Build `[snapshots, restore]` argvs using `-r` (survives sudo) + `--sparse`."""
     bin_ = restic.RESTIC_BIN
     return [
         [bin_, "-r", repo, "snapshots"],
@@ -459,15 +391,7 @@ def _restore_argvs(repo: str, snapshot_ref: str, target: str) -> list[list[str]]
 
 
 def _join_for_editing(argv: list[str]) -> str:
-    """`shlex.join`, except that an argument holding a placeholder is always
-    single-quoted.
-
-    The operator types over the placeholders before running the command, and
-    `shlex.join` quotes only when it has to: `--target /path/to/empty-folder`
-    came out bare, so typing `/Users/me/Restored Files` over it split the path
-    into two arguments. Quoted, whatever they type stays one argument (a `'`
-    inside is escaped the same way `shlex.quote` does it).
-    """
+    """`shlex.join`, always single-quoting placeholder args for space-safe editing."""
 
     def quote(arg: str) -> str:
         if DRIVE_PLACEHOLDER in arg or TARGET_PLACEHOLDER in arg:
@@ -481,26 +405,7 @@ def _join_for_editing(argv: list[str]) -> str:
 def build_restore_instructions(
     job: BackupJob, *, restore_root_mounted: bool
 ) -> dict[str, Any]:
-    """Return everything the Restore card needs to tell someone how to get
-    this job's files back by hand.
-
-    Three ways, which the card keeps apart:
-
-    * ``linux_commands``: the NAS itself, or any Linux computer, with the drive
-      attached. `sudo`, because the container writes the repository as root
-      with owner-only permissions, and only root restores the original owners.
-    * ``desktop_commands``: the same commands without `sudo`, for macOS and
-      Windows. Those filesystems merge names that differ only in letter case
-      or Unicode form, so a full restore there can silently lose files; the
-      card says so. Measured: two photos overwritten without any error.
-    * ``container_commands``: inside the app's container, restoring into
-      `RESTORE_ROOT`. Empty unless a folder is actually mounted there.
-
-    Host-side paths use `DRIVE_PLACEHOLDER`, with the repository's position on
-    the drive taken from `build_repo_path`: the one fact that holds on every
-    computer is that the repository is a folder named after the job at the
-    top level of the drive.
-    """
+    """Build shell-quoted Linux, desktop, and optional in-container restore commands."""
     repo_path: str = repository.build_repo_path(job.destination_label, job.name)
     destination_path: str = posixpath.dirname(repo_path)
     repository_folder: str = posixpath.relpath(repo_path, destination_path)

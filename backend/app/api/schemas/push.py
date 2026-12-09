@@ -40,6 +40,8 @@ class SubscriptionIn(BaseModel):
 
 
 class PushSubscriptionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     endpoint_hash: str
     label: str

@@ -60,6 +60,15 @@ class PasskeyLoginOptionsOut(BaseModel):
     userVerification: RequirementLevel
 
 
+class _CredentialInBase(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(min_length=1, max_length=1024)
+    rawId: str = Field(min_length=1, max_length=1024)
+    type: Literal["public-key"]
+    authenticatorAttachment: str | None = Field(default=None, max_length=32)
+
+
 class RegistrationResponseIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -68,13 +77,7 @@ class RegistrationResponseIn(BaseModel):
     transports: list[TransportName] | None = Field(default=None, max_length=16)
 
 
-class RegistrationCredentialIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = Field(min_length=1, max_length=1024)
-    rawId: str = Field(min_length=1, max_length=1024)
-    type: Literal["public-key"]
-    authenticatorAttachment: str | None = Field(default=None, max_length=32)
+class RegistrationCredentialIn(_CredentialInBase):
     response: RegistrationResponseIn
 
 
@@ -87,13 +90,7 @@ class AuthenticationResponseIn(BaseModel):
     userHandle: str | None = Field(default=None, max_length=256)
 
 
-class AuthenticationCredentialIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = Field(min_length=1, max_length=1024)
-    rawId: str = Field(min_length=1, max_length=1024)
-    type: Literal["public-key"]
-    authenticatorAttachment: str | None = Field(default=None, max_length=32)
+class AuthenticationCredentialIn(_CredentialInBase):
     response: AuthenticationResponseIn
 
 
@@ -105,6 +102,8 @@ class PasskeyRegisterFinishIn(BaseModel):
 
 
 class PasskeyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     credential_id: str
     label: str

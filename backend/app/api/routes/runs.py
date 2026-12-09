@@ -11,7 +11,7 @@ from app.api.schemas.jobs import RunSummarySchema
 from app.api.schemas.runs import RunDetailSchema
 from app.core.logging import log_call
 from app.core.tasks import create_tracked_task
-from app.db.models import BackupJob, BackupRun, RunStatus
+from app.db.models import RUN_SUMMARY_LOAD_OPTIONS, BackupJob, BackupRun, RunStatus
 from app.services import process_registry
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -35,6 +35,7 @@ async def recent_runs(
     """
     result = await session.execute(
         select(BackupRun, BackupJob.name.label("job_name"))
+        .options(*RUN_SUMMARY_LOAD_OPTIONS)
         .join(BackupJob, BackupRun.job_id == BackupJob.id)
         .order_by(BackupRun.started_at.desc())
         .limit(limit)

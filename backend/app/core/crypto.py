@@ -62,6 +62,16 @@ def _reseal_value(stored: str, key: SecretStr) -> str | None:
     return seal_secret(stored, key)
 
 
+def _reseal_fields(obj: object, fields: tuple[str, ...], key: SecretStr) -> bool:
+    changed = False
+    for field in fields:
+        sealed = _reseal_value(getattr(obj, field), key)
+        if sealed is not None:
+            setattr(obj, field, sealed)
+            changed = True
+    return changed
+
+
 @log_call
 async def reseal_secrets(
     factory: async_sessionmaker[AsyncSession], key: SecretStr | None
@@ -78,37 +88,19 @@ async def reseal_secrets(
     updated = 0
     try:
         async with factory() as session:
-            result = await session.execute(select(BackupJob))
-            for job in result.scalars().all():
-                sealed = _reseal_value(job.restic_password, key)
-                if sealed is not None:
-                    job.restic_password = sealed
-                    updated += 1
+            for job in (await session.execute(select(BackupJob))).scalars().all():
+                updated += _reseal_fields(job, ("restic_password",), key)
 
-            admin = await session.get(Admin, ADMIN_ID)
-            if admin is not None:
-                sealed = _reseal_value(admin.totp_secret, key)
-                if sealed is not None:
-                    admin.totp_secret = sealed
-                    updated += 1
+            if (admin := await session.get(Admin, ADMIN_ID)) is not None:
+                updated += _reseal_fields(admin, ("totp_secret",), key)
 
-            vapid = await session.get(VapidConfig, 1)
-            if vapid is not None:
-                sealed = _reseal_value(vapid.private_key, key)
-                if sealed is not None:
-                    vapid.private_key = sealed
-                    updated += 1
+            if (vapid := await session.get(VapidConfig, 1)) is not None:
+                updated += _reseal_fields(vapid, ("private_key",), key)
 
-            subs = (await session.execute(select(PushSubscription))).scalars().all()
-            for sub in subs:
-                changed = False
-                for field in ("endpoint", "p256dh", "auth"):
-                    sealed = _reseal_value(getattr(sub, field), key)
-                    if sealed is not None:
-                        setattr(sub, field, sealed)
-                        changed = True
-                if changed:
-                    updated += 1
+            for sub in (
+                (await session.execute(select(PushSubscription))).scalars().all()
+            ):
+                updated += _reseal_fields(sub, ("endpoint", "p256dh", "auth"), key)
 
             if updated:
                 await session.commit()

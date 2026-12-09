@@ -6,12 +6,10 @@ from fastapi import APIRouter, HTTPException
 
 from app.api.deps import SessionFactoryDep
 from app.api.schemas.push import (
-    DeviceLabel,
     PushStateOut,
     PushSubscriptionOut,
     SubscriptionId,
     SubscriptionIn,
-    SubscriptionKeysIn,
 )
 from app.core import config as config_module
 from app.core.crypto import SecretKeyError
@@ -19,7 +17,6 @@ from app.core.logging import get_logger, log_call
 from app.services.push import (
     MAX_SUBSCRIPTIONS,
     PushMessage,
-    SubscriptionItem,
     SubscriptionLimitError,
     delete_subscription,
     get_or_create_vapid,
@@ -31,25 +28,6 @@ from app.services.webpush import is_valid_push_endpoint
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/push", tags=["push"])
-
-__all__ = [
-    "DeviceLabel",
-    "PushStateOut",
-    "PushSubscriptionOut",
-    "SubscriptionId",
-    "SubscriptionIn",
-    "SubscriptionKeysIn",
-    "router",
-]
-
-
-def _sub_out(item: SubscriptionItem) -> PushSubscriptionOut:
-    return PushSubscriptionOut(
-        id=item.id,
-        endpoint_hash=item.endpoint_hash,
-        label=item.label,
-        created_at=item.created_at,
-    )
 
 
 @router.get("", response_model=PushStateOut)
@@ -66,7 +44,7 @@ async def get_push_state(factory: SessionFactoryDep) -> PushStateOut:
     items = await list_subscriptions(factory)
     return PushStateOut(
         vapid_public_key=vapid.public_key,
-        subscriptions=[_sub_out(item) for item in items],
+        subscriptions=[PushSubscriptionOut.model_validate(item) for item in items],
     )
 
 
@@ -97,7 +75,7 @@ async def add_subscription(
             detail=f"At most {MAX_SUBSCRIPTIONS} devices can subscribe.",
         ) from None
     logger.info("push subscription saved id=%d", item.id)
-    return _sub_out(item)
+    return PushSubscriptionOut.model_validate(item)
 
 
 @router.delete("/subscriptions/{subscription_id}", status_code=204)

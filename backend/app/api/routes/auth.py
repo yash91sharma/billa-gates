@@ -130,20 +130,25 @@ async def state(
     bg_browser: BrowserCookie = None,
 ) -> AuthState:
     tab_token = bearer_token(request.headers.get("authorization"))
-    row = (
-        await sessions.get_valid_session(factory, bg_browser, tab_token)
-        if bg_browser is not None and tab_token is not None
-        else None
-    )
+    rp_id = rp_id_from_host(request.headers.get("host"))
+    if bg_browser is not None and tab_token is not None:
+        row, admin_exists, keys_exist = await asyncio.gather(
+            sessions.get_valid_session(factory, bg_browser, tab_token),
+            has_admin(factory),
+            has_passkeys(factory, rp_id),
+        )
+    else:
+        row = None
+        admin_exists, keys_exist = await asyncio.gather(
+            has_admin(factory), has_passkeys(factory, rp_id)
+        )
     expires_at = (
         row.expires_at.replace(tzinfo=timezone.utc) if row is not None else None
     )
     return AuthState(
-        setup_required=not await has_admin(factory),
+        setup_required=not admin_exists,
         logged_in=row is not None,
-        has_passkeys=await has_passkeys(
-            factory, rp_id_from_host(request.headers.get("host"))
-        ),
+        has_passkeys=keys_exist,
         expires_at=expires_at,
     )
 

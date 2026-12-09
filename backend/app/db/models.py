@@ -15,7 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, defer, mapped_column, relationship
 
 from app.core.time import utcnow_naive
 
@@ -230,6 +230,16 @@ class BackupRun(Base):
     )
 
     job: Mapped["BackupJob"] = relationship("BackupJob", back_populates="runs")
+
+
+# Load options for summary queries (dashboard, job list, job runs) so large
+# output text blobs are never read from SQLite just to be dropped by Pydantic.
+RUN_SUMMARY_LOAD_OPTIONS = (
+    defer(BackupRun.backup_output),
+    defer(BackupRun.error_output),
+    defer(BackupRun.prune_error_output),
+    defer(BackupRun.check_error_output),
+)
 
 
 class AppSettings(Base):

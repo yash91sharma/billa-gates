@@ -10,7 +10,7 @@ from typing import Literal
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -139,6 +139,20 @@ async def list_subscriptions(
         return [_to_item(row) for row in rows]
 
 
+async def _find_subscription(
+    session: AsyncSession, digest: str
+) -> PushSubscription | None:
+    return (
+        (
+            await session.execute(
+                select(PushSubscription).where(PushSubscription.endpoint_hash == digest)
+            )
+        )
+        .scalars()
+        .first()
+    )
+
+
 @log_call
 async def save_subscription(
     factory: async_sessionmaker[AsyncSession],
@@ -150,63 +164,39 @@ async def save_subscription(
 ) -> SubscriptionItem:
     """Create or update a device push subscription keyed by `endpoint_hash`."""
     digest = endpoint_hash(endpoint)
-    sealed_endpoint = seal_secret(endpoint, secret_key)
-    sealed_p256dh = seal_secret(p256dh, secret_key)
-    sealed_auth = seal_secret(auth, secret_key)
+    fields = {
+        "endpoint": seal_secret(endpoint, secret_key),
+        "p256dh": seal_secret(p256dh, secret_key),
+        "auth": seal_secret(auth, secret_key),
+        "label": label,
+    }
 
     async with factory() as session:
-        row = (
-            (
-                await session.execute(
-                    select(PushSubscription).where(
-                        PushSubscription.endpoint_hash == digest
-                    )
-                )
-            )
-            .scalars()
-            .first()
-        )
+        row = await _find_subscription(session, digest)
         if row is None:
-            existing_ids = (
-                (await session.execute(select(PushSubscription.id))).scalars().all()
-            )
-            if len(existing_ids) >= MAX_SUBSCRIPTIONS:
+            total = (
+                await session.execute(
+                    select(func.count()).select_from(PushSubscription)
+                )
+            ).scalar_one()
+            if total >= MAX_SUBSCRIPTIONS:
                 raise SubscriptionLimitError
             row = PushSubscription(
-                endpoint_hash=digest,
-                endpoint=sealed_endpoint,
-                p256dh=sealed_p256dh,
-                auth=sealed_auth,
-                label=label,
-                created_at=utcnow_naive(),
+                endpoint_hash=digest, created_at=utcnow_naive(), **fields
             )
             session.add(row)
         else:
-            row.endpoint = sealed_endpoint
-            row.p256dh = sealed_p256dh
-            row.auth = sealed_auth
-            row.label = label
+            for key, value in fields.items():
+                setattr(row, key, value)
         try:
             await session.commit()
         except IntegrityError:
             await session.rollback()
-            row = (
-                (
-                    await session.execute(
-                        select(PushSubscription).where(
-                            PushSubscription.endpoint_hash == digest
-                        )
-                    )
-                )
-                .scalars()
-                .first()
-            )
+            row = await _find_subscription(session, digest)
             if row is None:
                 raise
-            row.endpoint = sealed_endpoint
-            row.p256dh = sealed_p256dh
-            row.auth = sealed_auth
-            row.label = label
+            for key, value in fields.items():
+                setattr(row, key, value)
             await session.commit()
         await session.refresh(row)
         return _to_item(row)

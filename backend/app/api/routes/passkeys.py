@@ -4,30 +4,16 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.api.deps import AuthRuntimeDep, SessionFactoryDep
 from app.api.schemas.passkeys import (
-    AuthenticationCredentialIn,
-    AuthenticationResponseIn,
-    PasskeyAuthenticatorSelectionOut,
-    PasskeyDescriptorOut,
     PasskeyId,
-    PasskeyLabel,
-    PasskeyLoginOptionsOut,
     PasskeyOut,
-    PasskeyPubKeyParamOut,
     PasskeyRegisterFinishIn,
     PasskeyRegisterOptionsOut,
-    PasskeyRpOut,
     PasskeyStateOut,
-    PasskeyUserOut,
-    RegistrationCredentialIn,
-    RegistrationResponseIn,
-    RequirementLevel,
-    TransportName,
 )
 from app.auth.admin import load_admin
 from app.auth.passkeys import (
     PasskeyError,
     PasskeyExistsError,
-    PasskeyItem,
     PasskeyLimitError,
     begin_registration,
     delete_passkey,
@@ -40,40 +26,6 @@ from app.core.logging import get_logger, log_call
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/passkeys", tags=["passkeys"])
-
-__all__ = [
-    "AuthenticationCredentialIn",
-    "AuthenticationResponseIn",
-    "PasskeyAuthenticatorSelectionOut",
-    "PasskeyDescriptorOut",
-    "PasskeyId",
-    "PasskeyLabel",
-    "PasskeyLoginOptionsOut",
-    "PasskeyOut",
-    "PasskeyPubKeyParamOut",
-    "PasskeyRegisterFinishIn",
-    "PasskeyRegisterOptionsOut",
-    "PasskeyRpOut",
-    "PasskeyStateOut",
-    "PasskeyUserOut",
-    "RegistrationCredentialIn",
-    "RegistrationResponseIn",
-    "RequirementLevel",
-    "TransportName",
-    "router",
-]
-
-
-def _passkey_out(item: PasskeyItem) -> PasskeyOut:
-    return PasskeyOut(
-        id=item.id,
-        credential_id=item.credential_id,
-        label=item.label,
-        rp_id=item.rp_id,
-        backed_up=item.backed_up,
-        created_at=item.created_at,
-        last_used_at=item.last_used_at,
-    )
 
 
 @router.get("", response_model=PasskeyStateOut)
@@ -88,7 +40,7 @@ async def get_passkey_state(
     return PasskeyStateOut(
         rp_id=rp_id_from_host(request.headers.get("host")),
         user_id=admin.passkey_user_id,
-        passkeys=[_passkey_out(item) for item in items],
+        passkeys=[PasskeyOut.model_validate(item) for item in items],
     )
 
 
@@ -139,7 +91,7 @@ async def register_passkey_finish(
     except PasskeyError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
     logger.info("passkey registered id=%d rp_id=%s", item.id, item.rp_id)
-    return _passkey_out(item)
+    return PasskeyOut.model_validate(item)
 
 
 @router.delete("/{passkey_id}", status_code=204)

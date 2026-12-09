@@ -1,29 +1,9 @@
 """The BackupRun row state machine — every write to a run record.
 
-A run row is the only durable trace of what a pipeline did, and it is also a
-lock: :func:`app.services.run_dispatch.dispatch` treats any ``status=running``
-row as "a run is live for this job" and refuses to start another. A row left
-open by a crash therefore locks the job out of *every* future trigger, manual
-and scheduled, until someone edits the database by hand. That is why the
-closing writes live here rather than being spelled out again in each pipeline:
-the backup, prune and check pipelines each used to carry their own copy of
-"set finished_at, work out the duration, default the step statuses", and the
-two cancel paths had already drifted apart by the time they were merged.
-
-Three invariants hold for every finished run, whatever ended it:
-
-* ``finished_at`` and ``duration_seconds`` are set — the run list and detail
-  page show both, and a run with neither reads as still going;
-* ``prune_status`` and ``check_status`` are never left NULL — the frontend
-  polls a run while ``check_status`` is null (verification still in flight), so
-  a NULL on a finished run is a page that refreshes forever;
-* the user's Stop click outranks whatever the interrupted step recorded
-  (SIGTERM makes restic exit non-zero, so a canceled run has usually written a
-  failure by the time :func:`cancel` runs).
-
-Everything takes an ``async_sessionmaker`` rather than reaching for the global
-engine, so the caller decides which database it is writing to — which is what
-lets the test suite point the whole pipeline at an in-memory SQLite.
+Invariants enforced for every finished run:
+- `finished_at` and `duration_seconds` are always set;
+- `prune_status` and `check_status` are never left NULL (UI polls while NULL);
+- `cancel()` unconditionally overrides an interrupted step's failure.
 """
 
 import traceback
@@ -32,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -52,37 +33,28 @@ logger = get_logger(__name__)
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
-# Rows kept per job when no AppSettings row exists yet. Startup seeds settings,
-# but a run triggered before that must not trim history against a limit of 0.
 DEFAULT_KEEP_LAST_RUNS: int = 100
 
 
 def session_factory(engine: AsyncEngine | Engine | Any) -> SessionFactory:
-    """The session factory every run pipeline uses.
-
-    ``expire_on_commit=False`` is load-bearing, not a preference: the pipelines
-    read the finalized row (status, duration, error text) *after* the session
-    has closed, to decide which completion push to send. With the default,
-    that read would try to refresh the instance on a closed session and raise.
-    """
+    """Build pipeline session factory (`expire_on_commit=False` is load-bearing)."""
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
 def _duration_since(started_at: datetime, now: datetime) -> int:
-    """Whole seconds between a stored ``started_at`` and ``now``, clamped >= 0.
-
-    Both ends are normalized to naive UTC via ``to_utc_naive`` so aware
-    non-UTC timestamps and naive SQLite reads compare consistently.
-    """
     return max(0, int((to_utc_naive(now) - to_utc_naive(started_at)).total_seconds()))
 
 
-def _fill_skipped_steps(run: BackupRun) -> None:
-    """Default the per-step statuses of a finished run.
-
-    Only fills what is still unset: a run that really did apply retention or
-    really did verify must keep the outcome it recorded.
-    """
+def _close_run(
+    run: BackupRun, now: datetime, *, duration_seconds: int | None = None
+) -> None:
+    """Stamp closing timestamps and fill any unset step statuses with `skipped`."""
+    run.finished_at = now
+    run.duration_seconds = (
+        duration_seconds
+        if duration_seconds is not None
+        else _duration_since(run.started_at, now)
+    )
     if not run.prune_status:
         run.prune_status = PruneStatus.skipped
     if not run.check_status:
@@ -97,11 +69,7 @@ async def create_running(
     kind: RunKind,
     triggered_by: TriggeredBy,
 ) -> str:
-    """Insert an open-ended ``status=running`` row and return its id.
-
-    Left deliberately open: the step statuses are filled in as the pipeline
-    reaches them, and the row is closed by one of the finalizers below.
-    """
+    """Insert an open `status=running` row and return its ID."""
     run = BackupRun(
         id=str(uuid.uuid4()),
         job_id=job_id,
@@ -125,12 +93,7 @@ async def create_skipped(
     triggered_by: TriggeredBy,
     reason: RunReason,
 ) -> str:
-    """Insert a terminal ``status=skipped`` audit row and return its id.
-
-    Born finished: it records an attempt that never ran, so no pipeline will
-    come back to close it. Leaving ``check_status`` NULL here would make the UI
-    poll the row forever waiting for a verification that was never started.
-    """
+    """Insert a terminal `status=skipped` audit row and return its ID."""
     now = utcnow_aware()
     run = BackupRun(
         id=str(uuid.uuid4()),
@@ -152,28 +115,20 @@ async def create_skipped(
 
 async def update(
     factory: SessionFactory, run_id: uuid.UUID | str, **columns: Any
-) -> BackupRun | None:
-    """Write columns to a run row mid-pipeline, leaving it open.
+) -> None:
+    """Update columns on an open run row via direct SQL UPDATE (no full-row SELECT).
 
-    For everything a step records as it goes: a progress snapshot, the stats
-    parsed out of the backup summary, one step's outcome. A missing row is not
-    an error — history trimming can delete one under a long-running pipeline,
-    and losing a progress write must not take the run down with it.
-
-    Deliberately not decorated with ``@log_call``: the progress sink calls this
-    every few seconds for the whole length of a backup, and the payload is the
-    retained output — up to 256 KiB that the decorator would repr on every
-    call at DEBUG.
+    Not `@log_call`-decorated: called every 15s with up to 256 KiB of output.
     """
+    if not columns:
+        return
     async with factory() as s:
-        run: BackupRun | None = await s.get(BackupRun, str(run_id))
-        if run is None:
-            logger.warning(f"run_id={run_id} update_skipped reason=row_not_found")
-            return None
-        for column, value in columns.items():
-            setattr(run, column, value)
+        result = await s.execute(
+            sa_update(BackupRun).where(BackupRun.id == str(run_id)).values(**columns)
+        )
         await s.commit()
-        return run
+        if (result.rowcount or 0) == 0:
+            logger.warning("run_id=%s update_skipped reason=row_not_found", run_id)
 
 
 @log_call
@@ -186,68 +141,39 @@ async def finalize(
     duration_seconds: int | None = None,
     **columns: Any,
 ) -> BackupRun | None:
-    """Close a run row out and return it (detached, still readable).
-
-    ``only_if_running`` is how a pipeline proposes an ending without
-    overruling one already recorded: the backup pipeline decides
-    success-or-warning at the end, but a step that already failed the run has
-    the final say. The row is closed either way — the pipeline is over.
-
-    ``duration_seconds`` is measured from ``started_at`` unless given. The
-    pre-flight failures (no password, missing sentinel, unreachable repository)
-    pass 0 rather than recording the microseconds it took to notice.
-    """
-    now: datetime = utcnow_aware()
+    """Close a run row and return the detached instance."""
+    now = utcnow_aware()
     async with factory() as s:
         run: BackupRun | None = await s.get(BackupRun, str(run_id))
         if run is None:
-            logger.warning(f"run_id={run_id} finalize_skipped reason=row_not_found")
+            logger.warning("run_id=%s finalize_skipped reason=row_not_found", run_id)
             return None
 
         for column, value in columns.items():
             setattr(run, column, value)
-
         if status is not None and (
             not only_if_running or run.status == RunStatus.running
         ):
             run.status = status
 
-        run.finished_at = now
-        run.duration_seconds = (
-            duration_seconds
-            if duration_seconds is not None
-            else _duration_since(run.started_at, now)
-        )
-        _fill_skipped_steps(run)
+        _close_run(run, now, duration_seconds=duration_seconds)
         await s.commit()
         return run
 
 
 @log_call
 async def cancel(factory: SessionFactory, run_id: uuid.UUID | str) -> BackupRun | None:
-    """Finalize a run as ``canceled/user_canceled``.
-
-    Unconditional on the current status on purpose. Stop SIGTERMs the restic
-    subprocess, which then exits non-zero, so the step that was interrupted has
-    usually marked the run failed already — but the user asked for this, and
-    reporting their own click back to them as a fault is the one outcome that
-    is certainly wrong.
-
-    Any diagnostic the pipeline already captured is kept; the placeholder is
-    only for a row that has nothing to show.
-    """
-    now: datetime = utcnow_aware()
+    """Unconditionally finalize a run as `canceled/user_canceled`."""
+    now = utcnow_aware()
     async with factory() as s:
         run: BackupRun | None = await s.get(BackupRun, str(run_id))
         if run is None:
-            logger.warning(f"run_id={run_id} cancel_skipped reason=row_not_found")
+            logger.warning("run_id=%s cancel_skipped reason=row_not_found", run_id)
             return None
 
         run.status = RunStatus.canceled
         run.reason = RunReason.user_canceled
-        run.finished_at = now
-        run.duration_seconds = _duration_since(run.started_at, now)
-        _fill_skipped_steps(run)
+        _close_run(run, now)
         if not run.error_output:
             run.error_output = "Canceled by user."
         await s.commit()
@@ -255,9 +181,7 @@ async def cancel(factory: SessionFactory, run_id: uuid.UUID | str) -> BackupRun 
 
 
 def crash_message(label: str, exc: BaseException) -> str:
-    """The text a crashed pipeline records. Call from inside the ``except``
-    block — the traceback is read from the exception currently being handled,
-    and it is the only thing that says which step died."""
+    """Format an unhandled pipeline crash with its active traceback."""
     return f"{label} runner crashed: {exc!r}\n\n{traceback.format_exc()}"
 
 
@@ -265,18 +189,9 @@ def crash_message(label: str, exc: BaseException) -> str:
 async def crash(
     factory: SessionFactory, run_id: uuid.UUID | str, **columns: Any
 ) -> None:
-    """Finalize a row stranded at ``running`` by an unhandled exception.
-
-    The last line of defence against the lock-up described at the top of this
-    module. Only touches a row that is still running: a pipeline can raise on
-    its way out *after* finalizing, and that run's recorded outcome is real.
-
-    The write is itself wrapped — if the database is what broke there is no
-    recourse, but raising here would take down the task wrapper that still has
-    to release the job from ``active_jobs``.
-    """
+    """Best-effort close of a row stranded at `running` by an unhandled exception."""
     try:
-        now: datetime = utcnow_aware()
+        now = utcnow_aware()
         async with factory() as s:
             run: BackupRun | None = await s.get(BackupRun, str(run_id))
             if run is None or run.status != RunStatus.running:
@@ -284,41 +199,37 @@ async def crash(
             for column, value in columns.items():
                 setattr(run, column, value)
             run.status = RunStatus.failed
-            run.finished_at = now
-            run.duration_seconds = _duration_since(run.started_at, now)
-            _fill_skipped_steps(run)
+            _close_run(run, now)
             await s.commit()
     except Exception as recovery_exc:
-        logger.error(f"run_id={run_id} crash_recovery_failed error={recovery_exc!r}")
+        logger.error("run_id=%s crash_recovery_failed error=%r", run_id, recovery_exc)
 
 
 @log_call
 async def trim_history(factory: SessionFactory, job_id: str) -> None:
-    """Delete the oldest backup_runs rows beyond AppSettings.keep_last_runs.
-
-    Snapshots in the restic repo are untouched — this only bounds the row
-    count in the `backup_runs` table so it doesn't grow forever.
-    """
+    """Delete oldest `backup_runs` rows beyond `AppSettings.keep_last_runs`."""
     async with factory() as s:
         settings: AppSettings | None = await s.get(AppSettings, 1)
-        keep_n: int = settings.keep_last_runs if settings else DEFAULT_KEEP_LAST_RUNS
+        keep_n = settings.keep_last_runs if settings else DEFAULT_KEEP_LAST_RUNS
 
-        ids_newest_first = (
+        excess = list(
             (
                 await s.execute(
                     select(BackupRun.id)
                     .where(BackupRun.job_id == job_id)
                     .order_by(BackupRun.started_at.desc())
+                    .offset(keep_n)
                 )
             )
             .scalars()
             .all()
         )
-        if len(ids_newest_first) <= keep_n:
+        if not excess:
             return
-        excess = list(ids_newest_first[keep_n:])
         for start in range(0, len(excess), 500):
             batch = excess[start : start + 500]
             await s.execute(delete(BackupRun).where(BackupRun.id.in_(batch)))
         await s.commit()
-        logger.info(f"job_id={job_id} trimmed_runs deleted={len(excess)} kept={keep_n}")
+        logger.info(
+            "job_id=%s trimmed_runs deleted=%d kept=%d", job_id, len(excess), keep_n
+        )

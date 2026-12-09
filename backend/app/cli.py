@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -20,31 +20,25 @@ def _make_session_factory() -> tuple[AsyncEngine, async_sessionmaker[AsyncSessio
     return engine, async_session_maker
 
 
-async def _run_reset_admin() -> None:
+async def _run_with_db(
+    action: Callable[[async_sessionmaker[AsyncSession]], Awaitable[None]],
+) -> None:
     eng, factory = _make_session_factory()
     try:
-        await admin.reset_admin(factory)
-    finally:
-        await eng.dispose()
-
-
-async def _run_revoke_sessions() -> None:
-    eng, factory = _make_session_factory()
-    try:
-        await sessions.delete_all_sessions(factory)
+        await action(factory)
     finally:
         await eng.dispose()
 
 
 def reset_admin(_args: argparse.Namespace) -> None:
     """Delete admin credentials, passkeys, sessions, and push subscriptions."""
-    asyncio.run(_run_reset_admin())
+    asyncio.run(_run_with_db(admin.reset_admin))
     print(f"The admin is reset. {_RESET_NEXT_STEP}")
 
 
 def revoke_sessions(_args: argparse.Namespace) -> None:
     """Delete all active login sessions while keeping admin and passkeys intact."""
-    asyncio.run(_run_revoke_sessions())
+    asyncio.run(_run_with_db(sessions.delete_all_sessions))
     print("All sessions are revoked.")
 
 
