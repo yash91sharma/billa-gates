@@ -622,7 +622,7 @@ async def test_backup_retained_output_is_capped():
 
 async def test_backup_retains_error_lines_written_to_stderr():
     """restic writes per-file `message_type=error` lines to *stderr*; stdout
-    carries only `status` and `summary`. Verified against 0.18.1 and 0.19.1 — see
+    carries only `status` and `summary`. Verified against 0.18.1–0.20.0 — see
     the stream capture in tests/test_backup_runner.py. The wrapper must hand
     that stderr back intact, because it is the only record of which file
     failed, and it must stay bounded like stdout does.
@@ -1612,10 +1612,10 @@ async def test_backup_read_concurrency_flag():
 
 @pytest.mark.parametrize("mode", ["auto", "off", "max", "fastest", "better"])
 async def test_backup_compression_flag(mode):
-    """Every zstd mode restic 0.19.1 accepts is forwarded verbatim.
+    """Every zstd mode restic 0.20.0 accepts is forwarded verbatim.
 
-    `fastest` and `better` arrived in restic 0.19.0 — verified accepted by the
-    0.19.1 binary; the pre-0.19 binary rejects them with "invalid compression
+    `fastest` and `better` arrived in restic 0.19.0 — verified accepted by
+    0.19.1 and 0.20.0; the pre-0.19 binary rejects them with "invalid compression
     mode", which is why the image floor matters (see Dockerfile RESTIC_VERSION).
     """
     proc = _make_process(0, stdout=BACKUP_SUMMARY)
@@ -1962,10 +1962,11 @@ async def test_version_launch_failure_returns_none():
 @pytest.mark.parametrize(
     "output,expected",
     (
+        ("restic 0.20.0 compiled with go1.27.4 on linux/arm64\n", "0.20.0"),
         ("restic 0.19.1 compiled with go1.26.4 on linux/arm64\n", "0.19.1"),
         ("restic 0.18.1 compiled with go1.25.1 on linux/amd64\n", "0.18.1"),
         ("restic 1.0 compiled with go1.30 on linux/arm64\n", "1.0"),
-        ("restic 0.19.1-dev compiled with go1.26.4\n", "0.19.1"),
+        ("restic 0.20.0-dev compiled with go1.27.4\n", "0.20.0"),
     ),
 )
 async def test_version_parses_real_version_banners(output, expected):

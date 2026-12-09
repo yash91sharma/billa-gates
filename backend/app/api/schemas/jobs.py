@@ -16,7 +16,7 @@ _INTERVAL_RE = re.compile(r"^([1-9][0-9]*)(h|d|m)$")
 _MIN_CRON_INTERVAL_SECONDS = 3600
 _MIN_INTERVAL_MINUTES = 5
 
-# Restic-imposed limits (verified against restic 0.19.1).
+# Restic-imposed limits (verified against restic 0.20.0).
 _PACK_SIZE_MIN_MIB = 4
 _PACK_SIZE_MAX_MIB = 128
 _KEEP_WITHIN_RE = re.compile(r"^(?:\d+[ymdh])+$")

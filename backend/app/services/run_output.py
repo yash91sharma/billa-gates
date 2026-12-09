@@ -34,7 +34,7 @@ _EXIT_CODE_MEANINGS: dict[int, str] = {
     12: "the repository password was not accepted",
 }
 
-# Exit code 3 is subcommand-specific (verified against restic 0.19.1 `--help`).
+# Exit code 3 is subcommand-specific (verified against restic 0.20.0 `--help`).
 _COMMAND_EXIT_3_MEANINGS: dict[str, str] = {
     "backup": "some files could not be read; the snapshot was still written",
     "forget": "one or more snapshots could not be removed",

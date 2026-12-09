@@ -39,7 +39,7 @@ _SIZE_FIRST = 1024 * 1024 * 500
 _SIZE_SECOND = 1024 * 1024 * 510
 
 # Shaped after real `restic snapshots --json` output — see
-# tests/fixtures/restic_0_19_1/snapshots.json, which this is checked against by
+# tests/fixtures/restic_0_20_0/snapshots.json, which this is checked against by
 # test_restic_contract.py. Two things here are load-bearing and were wrong
 # before: the size lives in the `summary` sub-object (there is no top-level
 # `total_size`; inventing one is how `size_bytes` came to be null in production
@@ -60,7 +60,7 @@ _RESTIC_SNAPSHOTS_JSON = json.dumps(
             "username": "root",
             "paths": ["/sources/documents"],
             "tags": ["weekly", "important"],
-            "program_version": "restic 0.19.1",
+            "program_version": "restic 0.20.0",
             "summary": {
                 "backup_start": "2026-05-01T12:00:00Z",
                 "backup_end": "2026-05-01T12:04:00Z",
@@ -85,7 +85,7 @@ _RESTIC_SNAPSHOTS_JSON = json.dumps(
             "hostname": "billa-gates",
             "username": "root",
             "paths": ["/sources/documents"],
-            "program_version": "restic 0.19.1",
+            "program_version": "restic 0.20.0",
             "summary": {
                 "backup_start": "2026-05-02T12:00:00Z",
                 "backup_end": "2026-05-02T12:01:00Z",

@@ -1100,7 +1100,7 @@ async def test_step5_backup_rc3_without_retention_skips_forget_and_prune(engine)
 
 # ── Step 5: rc=3 must name the files, from the stream restic actually uses ────
 #
-# Captured from restic 0.18.1 and re-verified byte-for-byte against 0.19.1
+# Captured from restic 0.18.1 and re-verified byte-for-byte against 0.19.1 and 0.20.0
 # (`restic backup --json` over a source containing one unreadable directory),
 # stdout and stderr kept separate:
 #

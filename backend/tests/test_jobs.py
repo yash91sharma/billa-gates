@@ -261,7 +261,7 @@ async def test_create_job_destination_sentinel_missing(client):
 # up on every run — a rejected --pack-size fails the whole backup, and a
 # rejected --keep-within fails `restic forget` while the run still reports
 # success, so retention silently stops applying. Limits verified against
-# restic 0.19.1, and unchanged from 0.18.1:
+# restic 0.20.0, and unchanged from 0.18.1 / 0.19.1:
 #   --pack-size       4–128 MiB ("pack size smaller than minimum of 4 MiB" /
 #                     "pack size larger than limit of 128 MiB")
 #   --keep-within*    one or more <int><unit> pairs, units y/m/d/h, lowercase
@@ -298,7 +298,7 @@ async def test_update_job_rejects_pack_size_outside_restic_limits(client):
 
 @pytest.mark.parametrize("mode", ["auto", "off", "max", "fastest", "better"])
 async def test_create_job_accepts_every_restic_compression_mode(client, mode):
-    """All five zstd modes restic 0.19.1 accepts must round-trip.
+    """All five zstd modes restic 0.20.0 accepts must round-trip.
 
     `fastest` and `better` were added in restic 0.19.0; offering a mode restic
     refuses would fail every backup for the job, and refusing one it accepts

@@ -18,7 +18,7 @@ def _runtime_stage(text: str) -> str:
 
 def test_dockerfile_pins_restic_floor():
     text = DOCKERFILE.read_text(encoding="utf-8")
-    assert "ARG RESTIC_VERSION=0.19.1" in text
+    assert "ARG RESTIC_VERSION=0.20.0" in text
 
 
 def test_dockerfile_runtime_sets_oci_labels_and_build_args():

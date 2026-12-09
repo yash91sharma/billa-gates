@@ -15,7 +15,7 @@ restic emits no such field.
 So this module does two things, both without needing restic installed:
 
 1. Runs the real parsers over **verbatim recorded restic output**
-   (`fixtures/restic_0_19_1/`, see its PROVENANCE.md) — so a field the app reads
+   (`fixtures/restic_0_20_0/`, see its PROVENANCE.md) — so a field the app reads
    must actually exist in restic's output, not just in a fixture.
 2. Checks the hand-written fixtures in the other test modules against those
    recordings: a fixture may **omit** keys restic emits (tests need not be
@@ -41,11 +41,11 @@ from app.services.restic_stream import (
 from app.services.run_output import extract_failed_items
 from app.services.snapshot_listing import _normalize
 
-FIXTURES = Path(__file__).parent / "fixtures" / "restic_0_19_1"
+FIXTURES = Path(__file__).parent / "fixtures" / "restic_0_20_0"
 
 # The version these recordings came from. Bumping the image without re-capturing
 # should be a visible act, not a silent drift.
-RECORDED_VERSION = "0.19.1"
+RECORDED_VERSION = "0.20.0"
 
 
 def read(name: str) -> str:
@@ -88,7 +88,7 @@ def test_recorded_version_matches_the_dockerfile_floor():
     binary — otherwise this whole module is validating the wrong contract."""
     dockerfile = (Path(__file__).parent.parent.parent / "Dockerfile").read_text()
     assert f"ARG RESTIC_VERSION={RECORDED_VERSION}" in dockerfile, (
-        "Dockerfile RESTIC_VERSION and tests/fixtures/restic_0_19_1 disagree — "
+        "Dockerfile RESTIC_VERSION and tests/fixtures/restic_0_20_0 disagree — "
         "re-capture the fixtures (see PROVENANCE.md) after a version bump"
     )
 
@@ -417,7 +417,8 @@ def test_hand_written_backup_summary_invents_no_field():
     fixture_keys = set(json.loads(BACKUP_SUMMARY))
     invented = fixture_keys - _restic_summary_keys()
     assert not invented, (
-        f"BACKUP_SUMMARY has keys restic 0.19.1 never emits: {sorted(invented)}"
+        f"BACKUP_SUMMARY has keys restic {RECORDED_VERSION} never emits: "
+        f"{sorted(invented)}"
     )
 
 
@@ -436,7 +437,8 @@ def test_hand_written_summary_dicts_invent_no_field(module_name, attr):
     fixture = getattr(importlib.import_module(module_name), attr)
     invented = set(fixture) - _restic_summary_keys()
     assert not invented, (
-        f"{module_name}.{attr} has keys restic 0.19.1 never emits: {sorted(invented)}"
+        f"{module_name}.{attr} has keys restic {RECORDED_VERSION} never emits: "
+        f"{sorted(invented)}"
     )
 
 
@@ -448,7 +450,7 @@ def test_hand_written_snapshot_fixture_invents_no_field():
     for snap in json.loads(_RESTIC_SNAPSHOTS_JSON):
         invented = set(snap) - _restic_snapshot_keys()
         assert not invented, (
-            f"snapshot fixture has keys restic 0.19.1 never emits: "
+            f"snapshot fixture has keys restic {RECORDED_VERSION} never emits: "
             f"{sorted(invented)} — the app cannot read a field restic does not send"
         )
 

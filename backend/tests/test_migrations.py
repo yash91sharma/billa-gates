@@ -223,7 +223,7 @@ async def test_migration_allows_warning_status_in_backup_runs():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["auto", "off", "max", "fastest", "better"])
 async def test_migration_allows_every_restic_compression_mode(mode):
-    """`backup_jobs.compression` must hold all five zstd modes restic 0.19.1
+    """`backup_jobs.compression` must hold all five zstd modes restic 0.20.0
     accepts. `fastest` and `better` (restic 0.19.0) are 7 and 6 characters,
     where the pre-0.19 enum sized the column at 4 — migration 002 widens it."""
     import uuid as _uuid

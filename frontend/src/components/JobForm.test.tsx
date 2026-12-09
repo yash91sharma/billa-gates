@@ -879,7 +879,7 @@ describe('JobForm', () => {
     // choices under an explicit "Options:" label so users know what to pick.
     const fieldsWithEnumOptions: Array<{ label: RegExp; optionsMatcher: RegExp }> = [
       {
-        // All five zstd modes restic 0.19.1 accepts, in any order.
+        // All five zstd modes restic 0.20.0 accepts, in any order.
         label: /^compression$/i,
         optionsMatcher:
           /options:(?=.*\bauto\b)(?=.*\boff\b)(?=.*\bfastest\b)(?=.*\bbetter\b)(?=.*\bmax\b)/i,

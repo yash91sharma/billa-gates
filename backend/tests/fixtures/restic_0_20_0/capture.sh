@@ -18,7 +18,7 @@
 # below is a throwaway used only to create the temporary repositories; it must
 # never appear in a captured file (the capture step verifies this).
 set -u
-R="${RESTIC:-/tmp/restic19}"
+R="${RESTIC:-/tmp/restic20}"
 OUT=/tmp/captured
 rm -rf "$OUT" /sources /destinations /tmp/rcache; mkdir -p "$OUT" /tmp/rcache
 mkdir -p /sources/documents/reports /destinations/main

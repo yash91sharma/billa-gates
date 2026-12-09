@@ -2,7 +2,7 @@ Applying Policy: keep 1 latest snapshots
 keep 1 snapshots:
 ID        Time                 Host         Tags        Reasons        Paths               Size
 ------------------------------------------------------------------------------------------------------
-46943ac4  2026-07-26 06:44:04  billa-gates              last snapshot  /sources/documents  572.586 MiB
+71e28e3f  2026-12-09 22:47:29  billa-gates              last snapshot  /sources/documents  572.586 MiB
 ------------------------------------------------------------------------------------------------------
 Timestamps shown in local time
 1 snapshots
@@ -10,7 +10,7 @@ Timestamps shown in local time
 remove 1 snapshots:
 ID        Time                 Host         Tags             Paths               Size
 --------------------------------------------------------------------------------------------
-dd63508e  2026-07-26 06:44:02  billa-gates  daily,important  /sources/documents  390.638 KiB
+97ec350d  2026-12-09 22:47:27  billa-gates  daily,important  /sources/documents  390.638 KiB
 --------------------------------------------------------------------------------------------
 Timestamps shown in local time
 1 snapshots

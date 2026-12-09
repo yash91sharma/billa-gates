@@ -3,13 +3,13 @@ finding data that is still in use for 1 snapshots
 [0:00] 100.00%  1 / 1 snapshots
 searching used packs...
 collecting packs for deletion and repacking
-[0:00] 100.00%  37 / 37 packs processed
+[0:00] 100.00%  38 / 38 packs processed
 
-to repack:             4 blobs / 1.320 KiB
-this removes:          3 blobs / 899 B
+to repack:             4 blobs / 1.321 KiB
+this removes:          3 blobs / 901 B
 to delete:             0 blobs / 0 B
-total prune:           3 blobs / 899 B
-remaining:           379 blobs / 572.629 MiB
+total prune:           3 blobs / 901 B
+remaining:           397 blobs / 572.630 MiB
 unused size after prune: 0 B (0.00% of remaining size)
 
 repacking packs

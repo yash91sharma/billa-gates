@@ -9,7 +9,7 @@ import type { ScheduleValue } from '../ScheduleInput'
 // all of these with a 422.
 export const PATH_COMPONENT_RE = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u
 
-// Limits restic itself imposes (verified against restic 0.19.1). Offering a
+// Limits restic itself imposes (verified against restic 0.20.0). Offering a
 // value it rejects turns every future run into a failure — and a rejected
 // --keep-within fails `restic forget` while the run still reports success, so
 // retention silently stops applying. Mirrors app/api/schemas/jobs.py.

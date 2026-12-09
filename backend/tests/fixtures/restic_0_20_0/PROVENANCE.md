@@ -1,6 +1,6 @@
-# Recorded restic output — `restic 0.19.1 compiled with go1.26.4 on linux/arm64`
+# Recorded restic output — `restic 0.20.0 compiled with go1.27.4 on linux/arm64`
 
-Captured 2026-07-25 by running the real binary against a real local repository.
+Captured 2026-12-09 by running the real binary against a real local repository.
 **Every file here is verbatim restic output**, not hand-written. That is the
 whole point: the unit suite mocks `asyncio.create_subprocess_exec`, so without a
 recording the mocks are the only description of restic in the repo — and an
@@ -21,8 +21,8 @@ app parses moved.
 
 ```bash
 # inside the container, as root
-RESTIC=/path/to/restic bash backend/tests/fixtures/restic_0_19_1/capture.sh
-cp /tmp/captured/* backend/tests/fixtures/restic_0_19_1/
+RESTIC=/path/to/restic bash backend/tests/fixtures/restic_0_20_0/capture.sh
+cp /tmp/captured/* backend/tests/fixtures/restic_0_20_0/
 ```
 
 Rename the directory to match the new version, then update `RECORDED_VERSION` and
@@ -50,7 +50,7 @@ comes from:
 | `forget.stdout`                 | `restic forget --group-by '' --keep-last 1`                                                                                    |
 | `check.stdout`, `prune.stdout`  | `restic check`, `restic prune`                                                                                                 |
 
-## Exit codes observed (unchanged from 0.18.1)
+## Exit codes observed (unchanged from 0.19.1)
 
 | Code | Situation                                                                 |
 | ---- | ------------------------------------------------------------------------- |
