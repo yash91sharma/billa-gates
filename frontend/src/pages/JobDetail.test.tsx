@@ -1089,6 +1089,49 @@ describe('JobDetail', () => {
       expect(cells[7]).toBe('—')
       expect(cells[8]).toBe('—')
     })
+
+    it('renders remaining size and freed space for prune runs with stats', async () => {
+      vi.mocked(api.getJobRuns).mockResolvedValue([
+        makeRun({
+          id: 'r-prune-freed',
+          kind: 'prune',
+          status: 'success',
+          total_bytes_processed: null,
+          data_added_bytes: null,
+          files_new: null,
+          files_changed: null,
+          files_unmodified: null,
+          snapshot_id: null,
+          prune_bytes_freed: 500 * 1024 * 1024, // 500 MB
+          prune_bytes_remaining: 2 * 1024 * 1024 * 1024, // 2 GB
+        }),
+        makeRun({
+          id: 'r-prune-noop',
+          kind: 'prune',
+          status: 'success',
+          total_bytes_processed: null,
+          data_added_bytes: null,
+          files_new: null,
+          files_changed: null,
+          files_unmodified: null,
+          snapshot_id: null,
+          prune_bytes_freed: 0,
+          prune_bytes_remaining: 2 * 1024 * 1024 * 1024, // 2 GB
+        }),
+      ])
+      renderWithProviders(<JobDetail />, { route: '/jobs/job-1' })
+      const table = await screen.findByRole('table')
+      const rows = table.querySelectorAll('tbody tr')
+      expect(rows.length).toBe(2)
+
+      const freedCells = Array.from(rows[0].querySelectorAll('td')).map((c) => c.textContent ?? '')
+      expect(freedCells[5]).toBe('2 GB')
+      expect(freedCells[6]).toBe('−500 MB')
+
+      const noopCells = Array.from(rows[1].querySelectorAll('td')).map((c) => c.textContent ?? '')
+      expect(noopCells[5]).toBe('2 GB')
+      expect(noopCells[6]).toBe('0 B')
+    })
   })
 
   describe('Stop button', () => {

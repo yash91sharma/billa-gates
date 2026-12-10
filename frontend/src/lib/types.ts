@@ -118,6 +118,12 @@ export interface BackupRun {
   error_output: string | null
   prune_status: PruneStatus | null
   prune_error_output: string | null
+  prune_bytes_freed?: number | null
+  prune_bytes_repacked?: number | null
+  prune_bytes_remaining?: number | null
+  prune_bytes_remaining_unused?: number | null
+  prune_packs_removed?: number | null
+  prune_packs_repacked?: number | null
   check_status: CheckStatus | null
   check_error_output: string | null
   triggered_by: TriggeredBy

@@ -14,9 +14,10 @@ docker build --build-arg RESTIC_ARCH=amd64 --build-arg VERSION=2.0.0 --build-arg
   one architecture.
 - `VERSION` and `REVISION` are optional build-args that populate the standard OCI image labels
   (`org.opencontainers.image.*`). CI passes both automatically on tag builds.
-- `RESTIC_VERSION` defaults to the `ARG` in the `Dockerfile`. 0.19.0 is a floor, not a
-  suggestion: the `fastest` and `better` compression modes offered in the UI do not exist before
-  it. The download is verified against restic's `SHA256SUMS`.
+- `RESTIC_VERSION` defaults to the `ARG` in the `Dockerfile`. 0.20.0 is a floor, not a
+  suggestion: `restic prune --json` (used to record reclaimed space and packfile stats) does not
+  exist before 0.20.0, and the `fastest`/`better` compression modes require 0.19.0+. The download
+  is verified against restic's `SHA256SUMS`.
 - The runtime stage strips `pip` and `ensurepip`, pre-compiles Python bytecode with
   `PYTHONDONTWRITEBYTECODE=1` (so the container runs cleanly with `read_only: true`), runs Uvicorn
   with `--no-server-header --no-proxy-headers --workers 1`, and ships a built-in `HEALTHCHECK`

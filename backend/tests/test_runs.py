@@ -411,3 +411,43 @@ async def test_cancel_a_missing_run_is_a_404(client):
     resp = await client.post(f"/api/runs/{uuid.uuid4()}/cancel")
 
     assert resp.status_code == 404
+
+
+# ── Prune stats serialization on run endpoints ───────────────────────────────
+
+
+async def test_run_endpoints_serialize_prune_stats(client, engine):
+    """Prune summary stats must appear on RunDetail, job run history, and recent runs,
+    preserving explicit 0 values rather than dropping them."""
+    from app.db.models import PruneStatus, RunKind
+
+    job_id = await _create_job(client)
+    run_id = await _insert_run(
+        engine,
+        job_id,
+        kind=RunKind.prune,
+        prune_status=PruneStatus.passed,
+        prune_bytes_freed=500_000,
+        prune_bytes_repacked=120_000,
+        prune_bytes_remaining=2_000_000,
+        prune_bytes_remaining_unused=0,
+        prune_packs_removed=3,
+        prune_packs_repacked=1,
+    )
+
+    expected = {
+        "prune_bytes_freed": 500_000,
+        "prune_bytes_repacked": 120_000,
+        "prune_bytes_remaining": 2_000_000,
+        "prune_bytes_remaining_unused": 0,
+        "prune_packs_removed": 3,
+        "prune_packs_repacked": 1,
+    }
+
+    detail = (await client.get(f"/api/runs/{run_id}")).json()
+    job_runs = (await client.get(f"/api/jobs/{job_id}/runs")).json()
+    recent = (await client.get("/api/runs/recent")).json()
+
+    for payload in (detail, job_runs[0], recent[0]):
+        for key, value in expected.items():
+            assert payload[key] == value, f"mismatch on {key}: {payload}"

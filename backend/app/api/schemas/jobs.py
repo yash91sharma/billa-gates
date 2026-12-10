@@ -193,6 +193,12 @@ class RunSummarySchema(BaseModel):
     data_added_packed_bytes: int | None = None
     total_bytes_processed: int | None = None
     prune_status: str | None = None
+    prune_bytes_freed: int | None = None
+    prune_bytes_repacked: int | None = None
+    prune_bytes_remaining: int | None = None
+    prune_bytes_remaining_unused: int | None = None
+    prune_packs_removed: int | None = None
+    prune_packs_repacked: int | None = None
     check_status: str | None = None
     job_name: str | None = None
 

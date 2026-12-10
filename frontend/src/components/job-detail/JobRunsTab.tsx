@@ -60,8 +60,27 @@ export default function JobRunsTab({ runs }: { runs: BackupRun[] }) {
                   <TableCell numeric>
                     {r.duration_seconds != null ? `${r.duration_seconds}s` : '—'}
                   </TableCell>
-                  <TableCell numeric>{formatBytes(r.total_bytes_processed)}</TableCell>
-                  <TableCell numeric>{formatBytes(r.data_added_bytes)}</TableCell>
+                  <TableCell numeric>
+                    {formatBytes(
+                      r.kind === 'prune' ? r.prune_bytes_remaining : r.total_bytes_processed
+                    )}
+                  </TableCell>
+                  <TableCell
+                    numeric
+                    title={
+                      r.kind === 'prune' && r.prune_bytes_freed != null
+                        ? `${formatBytes(r.prune_bytes_freed)} freed`
+                        : undefined
+                    }
+                  >
+                    {r.kind === 'prune'
+                      ? r.prune_bytes_freed != null
+                        ? r.prune_bytes_freed > 0
+                          ? `−${formatBytes(r.prune_bytes_freed)}`
+                          : formatBytes(0)
+                        : '—'
+                      : formatBytes(r.data_added_bytes)}
+                  </TableCell>
                   <TableCell numeric className="whitespace-nowrap">
                     {r.files_new != null || r.files_changed != null || r.files_unmodified != null
                       ? `+${r.files_new ?? 0} / ~${r.files_changed ?? 0} / =${r.files_unmodified ?? 0}`

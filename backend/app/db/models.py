@@ -191,10 +191,10 @@ class BackupRun(Base):
     job_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("backup_jobs.id", ondelete="CASCADE"), nullable=False
     )
-    # `kind` distinguishes backup runs from prune runs so they can share this
-    # table (gaps.md H1). Prune runs ignore the backup-specific stats columns
-    # (files_*, dirs_*, data_added_*, snapshot_id) and use only status +
-    # timing + prune_error_output.
+    # `kind` distinguishes backup runs from prune/check runs so they can share
+    # this table (gaps.md H1). Prune runs ignore backup-specific stats columns
+    # (files_*, dirs_*, data_added_*, snapshot_id) and populate prune_* stats
+    # from `restic prune --json` alongside status + timing + prune_error_output.
     kind: Mapped[RunKind] = mapped_column(
         SAEnum(RunKind), nullable=False, default=RunKind.backup
     )
@@ -221,6 +221,14 @@ class BackupRun(Base):
         SAEnum(PruneStatus), nullable=True
     )
     prune_error_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prune_bytes_freed: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prune_bytes_repacked: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prune_bytes_remaining: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prune_bytes_remaining_unused: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    prune_packs_removed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prune_packs_repacked: Mapped[int | None] = mapped_column(Integer, nullable=True)
     check_status: Mapped[CheckStatus | None] = mapped_column(
         SAEnum(CheckStatus), nullable=True
     )

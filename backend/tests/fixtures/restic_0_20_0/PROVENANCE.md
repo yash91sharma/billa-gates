@@ -48,7 +48,7 @@ comes from:
 | `cat_config_rc10.stderr`        | `restic cat config` against a path with no repository                                                                          |
 | `cat_config_rc12.stderr`        | `restic cat config` with the wrong password                                                                                    |
 | `forget.stdout`                 | `restic forget --group-by '' --keep-last 1`                                                                                    |
-| `check.stdout`, `prune.stdout`  | `restic check`, `restic prune`                                                                                                 |
+| `check.stdout`, `prune.stdout`  | `restic check`, `restic prune --json`                                                                                          |
 
 ## Exit codes observed (unchanged from 0.19.1)
 

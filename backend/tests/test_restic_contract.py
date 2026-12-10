@@ -508,3 +508,60 @@ def test_snapshot_fixtures_do_not_carry_a_per_job_tag():
                 f"fixture tag {tag!r} implies per-job snapshot tagging, which "
                 f"restic_backup deliberately does not do"
             )
+
+
+# ── `restic prune --json` shape (new in restic 0.20.0) ────────────────────────
+
+
+def test_prune_recording_exposes_all_fields_the_app_reads():
+    """Every nested key `parse_prune_summary` reads must exist in real `prune --json`
+    output from restic 0.20.0."""
+    summary = summary_line(read("prune.stdout"))
+    for key in ("remove_total", "repack", "remaining", "remaining_unused"):
+        assert key in summary["bytes"], f"bytes.{key} missing from recorded prune"
+        assert isinstance(summary["bytes"][key], int)
+    for key in ("remove_total", "repack"):
+        assert key in summary["packfiles"], (
+            f"packfiles.{key} missing from recorded prune"
+        )
+        assert isinstance(summary["packfiles"][key], int)
+
+
+def test_parse_prune_summary_parses_the_real_recording():
+    """Run the real parser over verbatim `restic prune --json` bytes."""
+    from app.services.restic import parse_prune_summary
+
+    parsed = parse_prune_summary(read("prune.stdout"))
+    raw = summary_line(read("prune.stdout"))
+
+    assert parsed is not None
+    assert parsed["prune_bytes_freed"] == raw["bytes"]["remove_total"]
+    assert parsed["prune_bytes_repacked"] == raw["bytes"]["repack"]
+    assert parsed["prune_bytes_remaining"] == raw["bytes"]["remaining"]
+    assert parsed["prune_bytes_remaining_unused"] == raw["bytes"]["remaining_unused"]
+    assert parsed["prune_packs_removed"] == raw["packfiles"]["remove_total"]
+    assert parsed["prune_packs_repacked"] == raw["packfiles"]["repack"]
+    assert parsed["prune_bytes_freed"] > 0
+    assert parsed["prune_packs_removed"] > 0
+
+
+def test_hand_written_prune_summary_invents_no_field():
+    """`test_restic.PRUNE_SUMMARY` stands in for real `prune --json` output.
+    It may omit keys; it may never invent keys restic 0.20.0 does not emit."""
+    from tests.test_restic import PRUNE_SUMMARY
+
+    recorded = summary_line(read("prune.stdout"))
+    fixture = json.loads(PRUNE_SUMMARY)
+
+    invented_top = set(fixture) - set(recorded)
+    assert not invented_top, (
+        f"PRUNE_SUMMARY has top-level keys restic {RECORDED_VERSION} never emits: "
+        f"{sorted(invented_top)}"
+    )
+    for section in ("blobs", "bytes", "packfiles"):
+        if section in fixture:
+            invented = set(fixture[section]) - set(recorded[section])
+            assert not invented, (
+                f"PRUNE_SUMMARY[{section!r}] has keys restic {RECORDED_VERSION} "
+                f"never emits: {sorted(invented)}"
+            )

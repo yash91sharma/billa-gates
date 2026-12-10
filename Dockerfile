@@ -25,9 +25,9 @@ RUN npm run build
 # ─── Stage 2 — restic-fetcher ─────────────────────────────────────────────────
 FROM alpine:3.24 AS restic-fetcher
 RUN apk add --no-cache curl bzip2
-# 0.19.x is a floor, not just a bump: `--compression fastest|better` (offered
-# by JobForm and stored by CompressionMode) does not exist before 0.19.0, and a
-# job set to one would fail every run on an older binary.
+# 0.20.0 is a floor, not just a bump: `restic prune --json` (used by run_prune
+# to record space reclaimed and packfile stats) does not exist before 0.20.0,
+# and `--compression fastest|better` requires >= 0.19.0.
 ARG RESTIC_VERSION=0.20.0
 ARG RESTIC_ARCH
 # RESTIC_ARCH must be 'arm64' (Apple Silicon / ARM64 Linux) or 'amd64' (Intel/AMD).

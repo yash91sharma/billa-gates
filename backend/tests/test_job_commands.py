@@ -755,7 +755,7 @@ async def test_get_commands_lists_the_button_triggered_commands_separately(clien
         c["step"]: c for c in body if c["group"] == job_commands.GROUP_ON_DEMAND
     }
 
-    assert on_demand["prune"]["command"] == "restic prune"
+    assert on_demand["prune"]["command"] == "restic prune --json"
     assert on_demand["check_structural"]["command"] == "restic check"
     assert on_demand["check_full"]["command"] == "restic check --read-data"
     assert on_demand["unlock_manual"]["command"] == "restic unlock --remove-all"

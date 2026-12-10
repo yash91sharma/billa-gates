@@ -640,3 +640,83 @@ async def test_migration_007_creates_and_drops_query_indexes():
                 f"downgrade left indexes on {table_name}: {expected & migrated_idx}"
             )
         eng2.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migration_008_adds_and_drops_prune_stats_columns():
+    """008 adds nullable prune_* stat columns to backup_runs, preserves existing
+    rows with NULL stats, matches ORM metadata, and downgrades cleanly."""
+    from app.db.models import Base
+
+    expected_cols = {
+        "prune_bytes_freed",
+        "prune_bytes_repacked",
+        "prune_bytes_remaining",
+        "prune_bytes_remaining_unused",
+        "prune_packs_removed",
+        "prune_packs_repacked",
+    }
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test.db"
+        db_url = f"sqlite:///{db_path}"
+
+        cfg = Config(Path(__file__).parent.parent / "alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.upgrade(cfg, "007")
+
+        # Seed a legacy job + run before applying 008.
+        eng0 = sa.create_engine(db_url, echo=False)
+        with eng0.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO backup_jobs "
+                    "(id, name, source_label, destination_label, restic_password, "
+                    "schedule_type, schedule_value, enabled, exclude_caches, "
+                    "one_file_system, no_scan, check_enabled, created_at, updated_at) "
+                    "VALUES ('j1', 'Docs', 'docs', 'main', 'pw', 'interval', '6h', "
+                    "1, 0, 0, 0, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO backup_runs "
+                    "(id, job_id, kind, status, started_at, triggered_by) "
+                    "VALUES ('r1', 'j1', 'prune', 'success', "
+                    "'2026-01-01 00:00:00', 'manual')"
+                )
+            )
+        eng0.dispose()
+
+        command.upgrade(cfg, "head")
+
+        eng = sa.create_engine(db_url, echo=False)
+        insp = inspect(eng)
+        cols = {c["name"]: c for c in insp.get_columns("backup_runs")}
+        assert expected_cols.issubset(cols), (
+            f"missing columns on backup_runs: {expected_cols - set(cols)}"
+        )
+        for name in expected_cols:
+            assert cols[name]["nullable"] is True
+        orm_cols = set(Base.metadata.tables["backup_runs"].columns.keys())
+        assert expected_cols.issubset(orm_cols), (
+            f"ORM missing columns on backup_runs: {expected_cols - orm_cols}"
+        )
+        with eng.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT prune_bytes_freed, prune_packs_removed "
+                    "FROM backup_runs WHERE id = 'r1'"
+                )
+            ).one()
+            assert row == (None, None)
+        eng.dispose()
+
+        command.downgrade(cfg, "007")
+        eng2 = sa.create_engine(db_url, echo=False)
+        insp2 = inspect(eng2)
+        cols_after = {c["name"] for c in insp2.get_columns("backup_runs")}
+        assert expected_cols.isdisjoint(cols_after), (
+            f"downgrade left columns on backup_runs: {expected_cols & cols_after}"
+        )
+        eng2.dispose()

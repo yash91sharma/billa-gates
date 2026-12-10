@@ -918,20 +918,35 @@ async def run_prune(job_id: uuid.UUID, run_id: uuid.UUID) -> None:
         prune_timeout = (
             job.timeout_hours or ctx.settings.default_job_timeout_hours
         ) * 3600
-        rc, _, prune_err = await restic.restic_prune(
+        rc, prune_stdout, prune_err = await restic.restic_prune(
             ctx.repo_path, ctx.decrypt_password(), prune_timeout, run_id=run_id
         )
         if await ctx.check_canceled():
             return
 
         if rc == 0:
-            logger.info("job_id=%s run_id=%s step=prune status=passed", job_id, run_id)
+            summary = restic.parse_prune_summary(prune_stdout)
+            if summary is None and prune_stdout.strip():
+                logger.warning(
+                    "job_id=%s run_id=%s step=prune summary_unparseable",
+                    job_id,
+                    run_id,
+                )
+            logger.info(
+                "job_id=%s run_id=%s step=prune status=passed "
+                "bytes_freed=%s bytes_remaining=%s",
+                job_id,
+                run_id,
+                summary["prune_bytes_freed"] if summary else None,
+                summary["prune_bytes_remaining"] if summary else None,
+            )
             await run_records.finalize(
                 factory,
                 run_id,
                 status=RunStatus.success,
                 prune_status=PruneStatus.passed,
                 check_status=CheckStatus.skipped,
+                **(summary or {}),
             )
         else:
             logger.warning(

@@ -74,6 +74,15 @@ class LockDetails(TypedDict):
     exclusive: bool | None
 
 
+class PruneSummary(TypedDict):
+    prune_bytes_freed: int | None
+    prune_bytes_repacked: int | None
+    prune_bytes_remaining: int | None
+    prune_bytes_remaining_unused: int | None
+    prune_packs_removed: int | None
+    prune_packs_repacked: int | None
+
+
 FORGET_FLAG_MAP: dict[str, str] = {
     "retain_keep_last": "--keep-last",
     "retain_keep_hourly": "--keep-hourly",
@@ -154,7 +163,7 @@ def build_cat_lock_args(lock_id: str) -> list[str]:
 
 
 def build_prune_args() -> list[str]:
-    return [RESTIC_BIN, "prune"]
+    return [RESTIC_BIN, "prune", "--json"]
 
 
 def build_check_args(mode: str, subset_percent: int | str | None) -> list[str]:
@@ -259,6 +268,43 @@ def parse_lock_details(lock_id: str, stdout: str) -> LockDetails:
     if isinstance(exclusive := raw.get("exclusive"), bool):
         info["exclusive"] = exclusive
     return info
+
+
+def _strict_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+@log_call
+def parse_prune_summary(stdout: str) -> PruneSummary | None:
+    """Extract space/packfile metrics from `restic prune --json` stdout."""
+    summary: dict[str, Any] | None = None
+    for line in stdout.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and obj.get("message_type") == "summary":
+            summary = obj
+
+    if summary is None:
+        return None
+
+    bytes_raw = summary.get("bytes")
+    packs_raw = summary.get("packfiles")
+    bytes_map = bytes_raw if isinstance(bytes_raw, dict) else {}
+    packs_map = packs_raw if isinstance(packs_raw, dict) else {}
+
+    return PruneSummary(
+        prune_bytes_freed=_strict_int(bytes_map.get("remove_total")),
+        prune_bytes_repacked=_strict_int(bytes_map.get("repack")),
+        prune_bytes_remaining=_strict_int(bytes_map.get("remaining")),
+        prune_bytes_remaining_unused=_strict_int(bytes_map.get("remaining_unused")),
+        prune_packs_removed=_strict_int(packs_map.get("remove_total")),
+        prune_packs_repacked=_strict_int(packs_map.get("repack")),
+    )
 
 
 @log_call

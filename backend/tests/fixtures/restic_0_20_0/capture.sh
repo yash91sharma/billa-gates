@@ -85,7 +85,7 @@ echo "missing_source=$?" >> "$OUT/exit_codes.txt"
 "$R" forget --group-by '' --keep-last 1 > "$OUT/forget.stdout" 2> "$OUT/forget.stderr"
 echo "forget=$?" >> "$OUT/exit_codes.txt"
 "$R" check > "$OUT/check.stdout" 2>&1; echo "check=$?" >> "$OUT/exit_codes.txt"
-"$R" prune > "$OUT/prune.stdout" 2>&1; echo "prune=$?" >> "$OUT/exit_codes.txt"
+"$R" prune --json > "$OUT/prune.stdout" 2> "$OUT/prune.stderr"; echo "prune=$?" >> "$OUT/exit_codes.txt"
 "$R" unlock > "$OUT/unlock.stdout" 2>&1; echo "unlock=$?" >> "$OUT/exit_codes.txt"
 
 echo "=== captured ==="; ls -la "$OUT"; cat "$OUT/exit_codes.txt"

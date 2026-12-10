@@ -224,7 +224,7 @@ const jobCommands: JobCommand[] = [
     condition: 'Runs when you click “Prune Old Files”. Never scheduled.',
     env: resticEnv,
     argv: [],
-    command: 'restic prune',
+    command: 'restic prune --json',
   },
   {
     step: 'check_structural',
@@ -792,6 +792,47 @@ test('RunDetail - canceled run', async () => {
     }
   })
   await capture(`${OUT}/RunDetail--canceled.png`)
+})
+
+test('RunDetail - prune with stats', async () => {
+  vi.mocked(api.getRun).mockResolvedValue({
+    ...run,
+    id: 'run-prune-1',
+    kind: 'prune',
+    status: 'success',
+    triggered_by: 'manual',
+    duration_seconds: 185,
+    snapshot_id: null,
+    files_new: null,
+    files_changed: null,
+    files_unmodified: null,
+    dirs_new: null,
+    dirs_changed: null,
+    dirs_unmodified: null,
+    data_added_bytes: null,
+    data_added_packed_bytes: null,
+    total_bytes_processed: null,
+    backup_output: null,
+    error_output: null,
+    prune_status: 'passed',
+    prune_error_output: null,
+    prune_bytes_freed: 572 * 1024 * 1024,
+    prune_bytes_repacked: 128 * 1024 * 1024,
+    prune_bytes_remaining: 42 * 1024 * 1024 * 1024,
+    prune_bytes_remaining_unused: 18 * 1024 * 1024,
+    prune_packs_removed: 36,
+    prune_packs_repacked: 4,
+    check_status: 'skipped',
+  })
+
+  const result = renderPage('/runs/:id', <RunDetail />)
+  cleanup = result.unmount
+  await waitFor(() => {
+    if (!result.container.textContent?.includes('Prune results')) {
+      throw new Error('Prune results card not rendered yet')
+    }
+  })
+  await capture(`${OUT}/RunDetail--prune.png`)
 })
 
 test('Settings - populated', async () => {

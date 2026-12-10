@@ -183,6 +183,50 @@ export default function RunDetail() {
           </Card>
         )}
 
+        {run.kind === 'prune' && run.prune_bytes_freed != null && (
+          <Card>
+            <CardHeader>
+              <CardTitle as="h2">Prune results</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label="Space freed" value={formatBytes(run.prune_bytes_freed)} />
+                <Field label="Data repacked" value={formatBytes(run.prune_bytes_repacked)} />
+                <Field label="Remaining size" value={formatBytes(run.prune_bytes_remaining)} />
+                <Field
+                  label="Unused remaining"
+                  value={formatBytes(run.prune_bytes_remaining_unused)}
+                />
+                <Field
+                  label="Packfiles removed"
+                  value={
+                    run.prune_packs_removed != null ? run.prune_packs_removed.toLocaleString() : '—'
+                  }
+                />
+                <Field
+                  label="Packfiles repacked"
+                  value={
+                    run.prune_packs_repacked != null
+                      ? run.prune_packs_repacked.toLocaleString()
+                      : '—'
+                  }
+                />
+              </dl>
+              {run.prune_bytes_freed === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  No unused data exceeded restic’s repack threshold, so nothing was removed.
+                </p>
+              )}
+              {(run.prune_bytes_remaining_unused ?? 0) > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Restic keeps up to 5% unused data by default to avoid rewriting large packfiles
+                  for small savings.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
         {run.backup_output && (
           <Card>
             <CardHeader>

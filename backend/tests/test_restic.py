@@ -2474,3 +2474,153 @@ async def test_a_backup_timeout_names_the_limit_it_hit():
     assert code == -1
     assert "timed out" in err.lower()
     assert "24h" in err
+
+
+# ── Prune `--json` args & summary parser (restic >= 0.20.0) ──────────────────
+
+PRUNE_SUMMARY: str = json.dumps(
+    {
+        "message_type": "summary",
+        "blobs": {
+            "used": 10,
+            "duplicate": 0,
+            "unused": 5,
+            "total": 15,
+            "repack": 2,
+            "repack_remove": 1,
+            "remove": 4,
+            "remove_total": 5,
+            "remaining": 10,
+        },
+        "bytes": {
+            "used": 2_000_000,
+            "duplicate": 0,
+            "unused": 500_000,
+            "unreferenced": 0,
+            "uncompressed": 0,
+            "total": 2_500_000,
+            "repack": 120_000,
+            "repack_remove": 100_000,
+            "remove": 400_000,
+            "remove_total": 500_000,
+            "remaining": 2_000_000,
+            "remaining_unused": 4096,
+        },
+        "packfiles": {
+            "used": 4,
+            "unused": 2,
+            "partly_used": 1,
+            "unreferenced": 0,
+            "total": 7,
+            "keep": 4,
+            "repack": 1,
+            "remove": 2,
+            "remove_total": 3,
+        },
+    }
+)
+
+
+def test_build_prune_args_includes_json_flag():
+    from app.services.restic import build_prune_args
+
+    assert build_prune_args() == ["restic", "prune", "--json"]
+
+
+def test_parse_prune_summary_extracts_all_metrics():
+    from app.services.restic import parse_prune_summary
+
+    parsed = parse_prune_summary(PRUNE_SUMMARY)
+    assert parsed == {
+        "prune_bytes_freed": 500_000,
+        "prune_bytes_repacked": 120_000,
+        "prune_bytes_remaining": 2_000_000,
+        "prune_bytes_remaining_unused": 4096,
+        "prune_packs_removed": 3,
+        "prune_packs_repacked": 1,
+    }
+
+
+def test_parse_prune_summary_handles_jsonl_with_preceding_lines():
+    from app.services.restic import parse_prune_summary
+
+    stream = "\n".join(
+        [
+            "some non-json warning",
+            '{"message_type":"status","percent_done":0.5}',
+            PRUNE_SUMMARY,
+        ]
+    )
+    parsed = parse_prune_summary(stream)
+    assert parsed is not None
+    assert parsed["prune_bytes_freed"] == 500_000
+    assert parsed["prune_packs_removed"] == 3
+
+
+def test_parse_prune_summary_preserves_zero_values():
+    from app.services.restic import parse_prune_summary
+
+    noop = json.dumps(
+        {
+            "message_type": "summary",
+            "bytes": {
+                "remove_total": 0,
+                "repack": 0,
+                "remaining": 1024,
+                "remaining_unused": 0,
+            },
+            "packfiles": {"remove_total": 0, "repack": 0},
+        }
+    )
+    parsed = parse_prune_summary(noop)
+    assert parsed == {
+        "prune_bytes_freed": 0,
+        "prune_bytes_repacked": 0,
+        "prune_bytes_remaining": 1024,
+        "prune_bytes_remaining_unused": 0,
+        "prune_packs_removed": 0,
+        "prune_packs_repacked": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    (
+        "",
+        "   \n",
+        "loading all snapshots...\ndone\n",
+        "{not valid json",
+        '["list", "not", "object"]',
+        '{"message_type":"status","percent_done":1.0}',
+    ),
+)
+def test_parse_prune_summary_returns_none_when_no_summary_present(stdout):
+    from app.services.restic import parse_prune_summary
+
+    assert parse_prune_summary(stdout) is None
+
+
+def test_parse_prune_summary_rejects_booleans_and_non_ints():
+    from app.services.restic import parse_prune_summary
+
+    weird = json.dumps(
+        {
+            "message_type": "summary",
+            "bytes": {
+                "remove_total": True,
+                "repack": "123",
+                "remaining": 100,
+                "remaining_unused": 1.5,
+            },
+            "packfiles": "not-a-dict",
+        }
+    )
+    parsed = parse_prune_summary(weird)
+    assert parsed == {
+        "prune_bytes_freed": None,
+        "prune_bytes_repacked": None,
+        "prune_bytes_remaining": 100,
+        "prune_bytes_remaining_unused": None,
+        "prune_packs_removed": None,
+        "prune_packs_repacked": None,
+    }

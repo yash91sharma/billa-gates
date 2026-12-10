@@ -421,6 +421,110 @@ describe('RunDetail', () => {
     })
   })
 
+  describe('prune results card (restic prune --json)', () => {
+    it('renders formatted space and packfile metrics on a completed prune run', async () => {
+      vi.mocked(api.getRun).mockResolvedValue(
+        makeRun({
+          kind: 'prune',
+          status: 'success',
+          files_new: null,
+          files_changed: null,
+          data_added_bytes: null,
+          snapshot_id: null,
+          backup_output: null,
+          prune_status: 'passed',
+          prune_bytes_freed: 500 * 1024 * 1024, // 500 MB
+          prune_bytes_repacked: 100 * 1024 * 1024, // 100 MB
+          prune_bytes_remaining: 2 * 1024 * 1024 * 1024, // 2 GB
+          prune_bytes_remaining_unused: 4 * 1024, // 4 KB
+          prune_packs_removed: 36,
+          prune_packs_repacked: 2,
+        })
+      )
+      renderWithProviders(<RunDetail />, { route: '/runs/run-1' })
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole('heading', { level: 2, name: /prune results/i })
+        ).toBeInTheDocument()
+      )
+      expect(screen.getByText('Space freed')).toBeInTheDocument()
+      expect(screen.getByText('500 MB')).toBeInTheDocument()
+      expect(screen.getByText('Data repacked')).toBeInTheDocument()
+      expect(screen.getByText('100 MB')).toBeInTheDocument()
+      expect(screen.getByText('Remaining size')).toBeInTheDocument()
+      expect(screen.getByText('2 GB')).toBeInTheDocument()
+      expect(screen.getByText('Unused remaining')).toBeInTheDocument()
+      expect(screen.getByText('4 KB')).toBeInTheDocument()
+      expect(screen.getByText('Packfiles removed')).toBeInTheDocument()
+      expect(screen.getByText('36')).toBeInTheDocument()
+      expect(screen.getByText('Packfiles repacked')).toBeInTheDocument()
+      expect(screen.getByText('2')).toBeInTheDocument()
+      // Explains why unused space remains under restic's default 5% threshold.
+      expect(screen.getByText(/5%.*unused|unused.*threshold/i)).toBeInTheDocument()
+    })
+
+    it('renders 0 B freed and an explanatory note on a no-op prune', async () => {
+      vi.mocked(api.getRun).mockResolvedValue(
+        makeRun({
+          kind: 'prune',
+          status: 'success',
+          files_new: null,
+          snapshot_id: null,
+          backup_output: null,
+          prune_status: 'passed',
+          prune_bytes_freed: 0,
+          prune_bytes_repacked: 0,
+          prune_bytes_remaining: 1024 * 1024,
+          prune_bytes_remaining_unused: 0,
+          prune_packs_removed: 0,
+          prune_packs_repacked: 0,
+        })
+      )
+      renderWithProviders(<RunDetail />, { route: '/runs/run-1' })
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole('heading', { level: 2, name: /prune results/i })
+        ).toBeInTheDocument()
+      )
+      expect(screen.getByText('1 MB')).toBeInTheDocument()
+      expect(screen.getByText(/nothing was removed/i)).toBeInTheDocument()
+    })
+
+    it('omits the Prune results card on legacy prune runs with null stats', async () => {
+      vi.mocked(api.getRun).mockResolvedValue(
+        makeRun({
+          kind: 'prune',
+          status: 'success',
+          files_new: null,
+          prune_bytes_freed: null,
+          prune_bytes_remaining: null,
+        })
+      )
+      renderWithProviders(<RunDetail />, { route: '/runs/run-1' })
+
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { level: 1, name: /prune run/i })).toBeInTheDocument()
+      )
+      expect(
+        screen.queryByRole('heading', { level: 2, name: /prune results/i })
+      ).not.toBeInTheDocument()
+    })
+
+    it('omits the Prune results card on backup runs', async () => {
+      vi.mocked(api.getRun).mockResolvedValue(makeRun({ kind: 'backup', status: 'success' }))
+      renderWithProviders(<RunDetail />, { route: '/runs/run-1' })
+
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { level: 1, name: /backup run/i })).toBeInTheDocument()
+      )
+      expect(
+        screen.queryByRole('heading', { level: 2, name: /prune results/i })
+      ).not.toBeInTheDocument()
+    })
+  })
+
   describe('triggered_by display', () => {
     it('shows "scheduler" triggered_by', async () => {
       vi.mocked(api.getRun).mockResolvedValue(makeRun({ triggered_by: 'scheduler' }))

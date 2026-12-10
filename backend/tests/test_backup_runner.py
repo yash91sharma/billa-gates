@@ -3305,6 +3305,114 @@ async def test_run_prune_marks_failed_on_nonzero_rc(engine):
     assert "disk full" in (run.prune_error_output or "")
 
 
+async def test_run_prune_persists_parsed_json_stats_on_success(engine):
+    """When `restic prune --json` exits 0 with a summary object, all six
+    space/packfile metrics are stored on the BackupRun row."""
+    from app.db.models import BackupRun, PruneStatus, RunKind, RunStatus, TriggeredBy
+    from tests.test_restic import PRUNE_SUMMARY
+
+    await _setup_job(engine)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+
+    async with factory() as s:
+        s.add(
+            BackupRun(
+                id=run_id,
+                job_id=str(JOB_ID),
+                kind=RunKind.prune,
+                status=RunStatus.running,
+                triggered_by=TriggeredBy.manual,
+                started_at=datetime.now(timezone.utc),
+            )
+        )
+        await s.commit()
+
+    with patch(
+        "app.services.restic.restic_prune",
+        return_value=(0, PRUNE_SUMMARY, ""),
+    ):
+        await run_prune(JOB_ID, uuid.UUID(run_id))
+
+    run = await _get_run(engine, run_id)
+    assert run.status == RunStatus.success
+    assert run.prune_status == PruneStatus.passed
+    assert run.prune_bytes_freed == 500_000
+    assert run.prune_bytes_repacked == 120_000
+    assert run.prune_bytes_remaining == 2_000_000
+    assert run.prune_bytes_remaining_unused == 4096
+    assert run.prune_packs_removed == 3
+    assert run.prune_packs_repacked == 1
+
+
+async def test_run_prune_succeeds_with_null_stats_when_stdout_unparseable(engine):
+    """Unparseable or plain-text stdout must never fail an rc=0 prune run."""
+    from app.db.models import BackupRun, PruneStatus, RunKind, RunStatus, TriggeredBy
+
+    await _setup_job(engine)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+
+    async with factory() as s:
+        s.add(
+            BackupRun(
+                id=run_id,
+                job_id=str(JOB_ID),
+                kind=RunKind.prune,
+                status=RunStatus.running,
+                triggered_by=TriggeredBy.manual,
+                started_at=datetime.now(timezone.utc),
+            )
+        )
+        await s.commit()
+
+    with patch(
+        "app.services.restic.restic_prune",
+        return_value=(0, "not json output\n", ""),
+    ):
+        await run_prune(JOB_ID, uuid.UUID(run_id))
+
+    run = await _get_run(engine, run_id)
+    assert run.status == RunStatus.success
+    assert run.prune_status == PruneStatus.passed
+    assert run.prune_bytes_freed is None
+    assert run.prune_packs_removed is None
+
+
+async def test_run_prune_ignores_stats_on_nonzero_rc(engine):
+    """A failed prune (rc != 0) must leave all prune_* stat columns NULL."""
+    from app.db.models import BackupRun, RunKind, RunStatus, TriggeredBy
+    from tests.test_restic import PRUNE_SUMMARY
+
+    await _setup_job(engine)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+
+    async with factory() as s:
+        s.add(
+            BackupRun(
+                id=run_id,
+                job_id=str(JOB_ID),
+                kind=RunKind.prune,
+                status=RunStatus.running,
+                triggered_by=TriggeredBy.manual,
+                started_at=datetime.now(timezone.utc),
+            )
+        )
+        await s.commit()
+
+    with patch(
+        "app.services.restic.restic_prune",
+        return_value=(1, PRUNE_SUMMARY, "fatal error"),
+    ):
+        await run_prune(JOB_ID, uuid.UUID(run_id))
+
+    run = await _get_run(engine, run_id)
+    assert run.status == RunStatus.failed
+    assert run.prune_bytes_freed is None
+    assert run.prune_packs_removed is None
+
+
 async def test_trigger_prune_creates_running_row_with_kind_prune(engine):
     """trigger_prune mirrors trigger_run but creates a BackupRun row with
     kind=prune. Dispatches `run_prune` as a background task once the row is
