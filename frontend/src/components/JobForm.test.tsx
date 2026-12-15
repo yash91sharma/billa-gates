@@ -573,6 +573,14 @@ describe('JobForm', () => {
   })
 
   describe('409 conflict banner', () => {
+    it('does not name a cause, since the server message above it already does', () => {
+      // The same banner follows the duplicate-name 409, where "using this
+      // source and destination" contradicted the message shown above it.
+      render(<JobForm onSubmit={vi.fn()} conflictingJob={{ id: 'other-id', name: 'Other Job' }} />)
+      expect(screen.queryByText(/source and destination/i)).not.toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Other Job' })).toBeInTheDocument()
+    })
+
     it('shows conflict banner with link to conflicting job', () => {
       render(<JobForm onSubmit={vi.fn()} conflictingJob={{ id: 'other-id', name: 'Other Job' }} />)
       expect(screen.getByText(/already.*job|conflict/i)).toBeInTheDocument()

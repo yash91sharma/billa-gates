@@ -160,7 +160,7 @@ export default function JobForm({
           {/* Conflict banner */}
           {conflictingJob && (
             <div className="bg-warning/15 border border-warning/40 rounded-sm p-3 text-sm">
-              <p>There is already a job using this source and destination.</p>
+              <p>Conflicting job:</p>
               <AppLink to={`/jobs/${conflictingJob.id}`} className="text-primary underline">
                 {conflictingJob.name}
               </AppLink>
