@@ -94,6 +94,20 @@ export function formatCapacity(bytes: number | null | undefined): string {
   return formatBytes(bytes)
 }
 
+/**
+ * A run's duration, rounded down, in at most two units ("1 hr 30 min",
+ * "1 min 29 sec"). Rounding to one unit read a 1 h 30 m run as "2 hr".
+ */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) return m > 0 ? `${h} hr ${m} min` : `${h} hr`
+  if (m > 0) return s > 0 ? `${m} min ${s} sec` : `${m} min`
+  return `${s} sec`
+}
+
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return '—'
   const GB = 1073741824

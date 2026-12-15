@@ -26,6 +26,7 @@ import * as api from '../lib/api'
 import { POLL_INTERVAL_MS, hasActiveRun } from '../lib/polling'
 import { queryKeys } from '../lib/queryKeys'
 import type { BackupRun, RunKind } from '../lib/types'
+import { formatDuration } from '../lib/utils'
 
 const KIND_BADGE_BASE =
   'inline-flex items-center rounded-sm px-2 py-0.5 text-xs font-medium capitalize'
@@ -251,7 +252,7 @@ export default function Dashboard() {
                       </span>
                     </TableCell>
                     <TableCell numeric>
-                      {run.duration_seconds != null ? `${run.duration_seconds}s` : '—'}
+                      {run.duration_seconds != null ? formatDuration(run.duration_seconds) : '—'}
                     </TableCell>
                     <TableCell className="tabular-nums whitespace-nowrap">
                       {new Date(run.started_at).toLocaleString()}

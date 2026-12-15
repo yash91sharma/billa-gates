@@ -1,7 +1,7 @@
 import { History } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { BackupRun } from '../../lib/types'
-import { formatBytes } from '../../lib/utils'
+import { formatBytes, formatDuration } from '../../lib/utils'
 import EmptyState from '../EmptyState'
 import RunStatusBadge from '../RunStatusBadge'
 import TriggeredByIcon from '../TriggeredByIcon'
@@ -58,7 +58,7 @@ export default function JobRunsTab({ runs }: { runs: BackupRun[] }) {
                     {new Date(r.started_at).toLocaleString()}
                   </TableCell>
                   <TableCell numeric>
-                    {r.duration_seconds != null ? `${r.duration_seconds}s` : '—'}
+                    {r.duration_seconds != null ? formatDuration(r.duration_seconds) : '—'}
                   </TableCell>
                   <TableCell numeric>
                     {formatBytes(

@@ -1,4 +1,4 @@
-import { formatCapacity, formatPercent } from './utils'
+import { formatCapacity, formatDuration, formatPercent } from './utils'
 
 describe('formatCapacity', () => {
   const TB = 1024 ** 4
@@ -45,5 +45,22 @@ describe('formatPercent', () => {
   it('renders an em-dash for a value that could not be measured', () => {
     expect(formatPercent(null)).toBe('—')
     expect(formatPercent(undefined)).toBe('—')
+  })
+})
+
+describe('formatDuration', () => {
+  it.each([
+    [0, '0 sec'],
+    [45, '45 sec'],
+    [60, '1 min'],
+    [89, '1 min 29 sec'],
+    [3600, '1 hr'],
+    [5400, '1 hr 30 min'],
+    [18342, '5 hr 5 min'],
+    [3599.9, '59 min 59 sec'],
+  ])('%s seconds reads as %s', (seconds, expected) => {
+    // Rounded down, two units: a 1 h 30 m run used to read "2 hr", 89 s "1 min",
+    // and two tables printed raw seconds ("18342s").
+    expect(formatDuration(seconds)).toBe(expected)
   })
 })

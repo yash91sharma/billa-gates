@@ -135,6 +135,13 @@ describe('Dashboard', () => {
       })
     })
 
+    it('shows a run duration in hours and minutes, not raw seconds', async () => {
+      vi.mocked(api.getRecentRuns).mockResolvedValue([makeRun({ duration_seconds: 5400 })])
+      renderWithProviders(<Dashboard />)
+      expect(await screen.findByText('1 hr 30 min')).toBeInTheDocument()
+      expect(screen.queryByText('5400s')).not.toBeInTheDocument()
+    })
+
     it('shows job name in each run row', async () => {
       vi.mocked(api.getRecentRuns).mockResolvedValue([makeRun({ job_name: 'Documents Backup' })])
       renderWithProviders(<Dashboard />)

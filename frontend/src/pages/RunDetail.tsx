@@ -13,7 +13,7 @@ import * as api from '../lib/api'
 import { POLL_INTERVAL_MS, isRunActive } from '../lib/polling'
 import { queryKeys } from '../lib/queryKeys'
 import type { RunKind } from '../lib/types'
-import { formatBytes, getErrorStatus } from '../lib/utils'
+import { formatBytes, formatDuration, getErrorStatus } from '../lib/utils'
 
 // Restic's own lock failures, plus the sentence the runner writes on restic
 // exit code 11 ("Repository is locked and could not be unlocked: …").
@@ -33,12 +33,6 @@ const KIND_TITLE: Record<RunKind, string> = {
   backup: 'Backup run',
   prune: 'Prune run',
   check: 'Integrity check run',
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds >= 3600) return `${Math.round(seconds / 3600)} hr`
-  if (seconds >= 60) return `${Math.round(seconds / 60)} min`
-  return `${seconds} sec`
 }
 
 export default function RunDetail() {
