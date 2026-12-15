@@ -5,7 +5,6 @@ and `run_output`. This module owns mount sentinels, job option builders (shared
 with `job_commands.py`), and the three pipeline flows.
 """
 
-import asyncio
 import os
 import uuid
 from collections.abc import Awaitable, Callable
@@ -568,102 +567,84 @@ async def _execute_backup_step(
     backup_kwargs = build_backup_kwargs(ctx.job)
     outcome = BackupStepOutcome()
 
-    try:
-        res = await ctx.with_stale_lock_retry(
-            lambda: restic.restic_backup(
-                ctx.repo_path,
-                ctx.password,
-                source_path,
-                timeout_seconds,
-                parent_snapshot_id=parent_snapshot_id,
-                run_id=ctx.run_id,
-                on_output=_persist_output_snapshot,
-                **backup_kwargs,
-            ),
-            lambda r: r[0],
-            step="backup_execution",
-            unlock_step="lock_retry",
-        )
-        if res is None:
-            return None
-        rc, stdout, stderr, summary = res
-        outcome.stdout = stdout
-        outcome.summary = summary
+    res = await ctx.with_stale_lock_retry(
+        lambda: restic.restic_backup(
+            ctx.repo_path,
+            ctx.password,
+            source_path,
+            timeout_seconds,
+            parent_snapshot_id=parent_snapshot_id,
+            run_id=ctx.run_id,
+            on_output=_persist_output_snapshot,
+            **backup_kwargs,
+        ),
+        lambda r: r[0],
+        step="backup_execution",
+        unlock_step="lock_retry",
+    )
+    if res is None:
+        return None
+    rc, stdout, stderr, summary = res
+    outcome.stdout = stdout
+    outcome.summary = summary
 
-        if rc == 0:
-            outcome.backup_success = True
-            scan_errors = run_output.extract_failed_items(stderr)
-            outcome.scan_error_count = len(scan_errors)
-            logger.info(
-                "job_id=%s run_id=%s step=backup_execution status=success "
-                "scan_errors=%d",
+    if rc == 0:
+        outcome.backup_success = True
+        scan_errors = run_output.extract_failed_items(stderr)
+        outcome.scan_error_count = len(scan_errors)
+        logger.info(
+            "job_id=%s run_id=%s step=backup_execution status=success scan_errors=%d",
+            ctx.job_id,
+            ctx.run_id,
+            outcome.scan_error_count,
+        )
+        if scan_errors:
+            outcome.scan_errors_found = True
+            logger.warning(
+                "job_id=%s run_id=%s step=backup_execution rc=0 "
+                "scan_errors_swallowed count=%d first=%s",
                 ctx.job_id,
                 ctx.run_id,
                 outcome.scan_error_count,
-            )
-            if scan_errors:
-                outcome.scan_errors_found = True
-                logger.warning(
-                    "job_id=%s run_id=%s step=backup_execution rc=0 "
-                    "scan_errors_swallowed count=%d first=%s",
-                    ctx.job_id,
-                    ctx.run_id,
-                    outcome.scan_error_count,
-                    scan_errors[:3],
-                )
-                await run_records.update(
-                    ctx.factory,
-                    ctx.run_id,
-                    error_output=run_output.format_scan_errors(scan_errors),
-                )
-        elif rc == 3:
-            outcome.backup_success = True
-            outcome.backup_warning = True
-            failed_items = run_output.extract_failed_items(stderr, stdout)
-            outcome.failed_item_count = len(failed_items)
-            logger.warning(
-                "job_id=%s run_id=%s step=backup_execution status=warning rc=3 "
-                "failed_items=%d first_failed=%s",
-                ctx.job_id,
-                ctx.run_id,
-                outcome.failed_item_count,
-                failed_items[:3],
+                scan_errors[:3],
             )
             await run_records.update(
                 ctx.factory,
                 ctx.run_id,
-                error_output=run_output.format_partial_backup_error(
-                    failed_items, stderr
-                ),
+                error_output=run_output.format_scan_errors(scan_errors),
             )
-        else:
-            logger.error(
-                "job_id=%s run_id=%s step=backup_execution status=failed rc=%s "
-                "reason=%s",
-                ctx.job_id,
-                ctx.run_id,
-                rc,
-                run_output.failure_slug(rc),
-            )
-            json_errors = run_output.extract_failed_items(stderr, stdout)
-            await run_records.update(
-                ctx.factory,
-                ctx.run_id,
-                status=RunStatus.failed,
-                error_output=run_output.format_backup_error(rc, json_errors, stderr),
-            )
-    except asyncio.TimeoutError:
-        logger.error(
-            "job_id=%s run_id=%s step=backup_execution error=timeout timeout_hours=%d",
+    elif rc == 3:
+        outcome.backup_success = True
+        outcome.backup_warning = True
+        failed_items = run_output.extract_failed_items(stderr, stdout)
+        outcome.failed_item_count = len(failed_items)
+        logger.warning(
+            "job_id=%s run_id=%s step=backup_execution status=warning rc=3 "
+            "failed_items=%d first_failed=%s",
             ctx.job_id,
             ctx.run_id,
-            timeout_hours,
+            outcome.failed_item_count,
+            failed_items[:3],
         )
         await run_records.update(
             ctx.factory,
             ctx.run_id,
+            error_output=run_output.format_partial_backup_error(failed_items, stderr),
+        )
+    else:
+        logger.error(
+            "job_id=%s run_id=%s step=backup_execution status=failed rc=%s reason=%s",
+            ctx.job_id,
+            ctx.run_id,
+            rc,
+            run_output.failure_slug(rc),
+        )
+        json_errors = run_output.extract_failed_items(stderr, stdout)
+        await run_records.update(
+            ctx.factory,
+            ctx.run_id,
             status=RunStatus.failed,
-            error_output=f"Backup timed out after {timeout_hours} hours",
+            error_output=run_output.format_backup_error(rc, json_errors, stderr),
         )
 
     return outcome

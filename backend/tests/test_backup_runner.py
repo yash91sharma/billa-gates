@@ -986,38 +986,6 @@ async def test_step5_backup_failure_without_json_errors_still_surfaces_stderr(en
     assert stderr_msg in run.error_output
 
 
-async def test_step5_backup_timeout_marks_failed(engine):
-    await _setup_job(engine)
-    run_id = str(uuid.uuid4())
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    from app.db.models import BackupRun, RunStatus, TriggeredBy
-
-    async with factory() as s:
-        run = BackupRun(
-            id=run_id,
-            job_id=str(JOB_ID),
-            status=RunStatus.running,
-            triggered_by=TriggeredBy.manual,
-            started_at=datetime.now(timezone.utc),
-        )
-        s.add(run)
-        await s.commit()
-
-    async def slow_backup(*args, **kwargs):
-        raise asyncio.TimeoutError()
-
-    with (
-        patch("app.services.restic.restic_cat_config", return_value=(0, "{}", "")),
-        patch("app.services.restic.restic_backup", side_effect=slow_backup),
-        patch("app.services.run_notifications.send_all"),
-    ):
-        await run_backup(JOB_ID, uuid.UUID(run_id))
-
-    run = await _get_run(engine, run_id)
-    assert run.status == RunStatus.failed
-    assert "timed out" in (run.error_output or "").lower()
-
-
 # ── Step 5: rc=3 partial backup → warning ────────────────────────────────────
 
 
