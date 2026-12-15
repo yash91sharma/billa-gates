@@ -35,6 +35,14 @@ export async function getCurrentPushSubscription(): Promise<PushSubscription | n
   return reg.pushManager.getSubscription()
 }
 
+/** True only when the browser reports the subscription's key and it differs. */
+function madeWithDifferentKey(sub: PushSubscription, serverKey: Uint8Array): boolean {
+  const key = sub.options?.applicationServerKey
+  if (!key) return false
+  const bytes = new Uint8Array(key)
+  return bytes.length !== serverKey.length || bytes.some((b, i) => b !== serverKey[i])
+}
+
 export async function subscribeBrowserPush(vapidPublicKey: string): Promise<{
   endpoint: string
   keys: { p256dh: string; auth: string }
@@ -44,12 +52,21 @@ export async function subscribeBrowserPush(vapidPublicKey: string): Promise<{
     throw new Error('Notification permission was not granted.')
   }
   const reg = await navigator.serviceWorker.ready
-  const existing = await reg.pushManager.getSubscription()
+  const serverKey = urlBase64ToUint8Array(vapidPublicKey)
+  let existing = await reg.pushManager.getSubscription()
+  // A subscription is bound to the key it was made with. After the server's
+  // VAPID keypair is regenerated, the push service refuses every send for the
+  // old one with 403 (which is not pruned), so reusing it leaves a device that
+  // shows as subscribed and never gets an alert.
+  if (existing && madeWithDifferentKey(existing, serverKey)) {
+    await existing.unsubscribe()
+    existing = null
+  }
   const sub =
     existing ??
     (await reg.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      applicationServerKey: serverKey,
     }))
   const json = sub.toJSON()
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {

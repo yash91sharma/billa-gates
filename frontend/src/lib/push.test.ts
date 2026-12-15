@@ -122,6 +122,46 @@ describe('push subscription lifecycle', () => {
     })
   })
 
+  function subscriptionFor(endpoint: string, serverKey: string | null) {
+    return {
+      endpoint,
+      options: {
+        applicationServerKey: serverKey ? urlBase64ToUint8Array(serverKey).buffer : null,
+      },
+      unsubscribe: vi.fn().mockResolvedValue(true),
+      toJSON: () => ({ endpoint, keys: { p256dh: `${endpoint}-p`, auth: `${endpoint}-a` } }),
+    }
+  }
+
+  it('reuses an existing subscription made with the same server key', async () => {
+    const existing = subscriptionFor('https://push.example/same', 'Zm9vPw')
+    const { subscribe } = installPushEnv({
+      existingSub: existing as unknown as PushSubscription,
+    })
+
+    const res = await subscribeBrowserPush('Zm9vPw')
+    expect(subscribe).not.toHaveBeenCalled()
+    expect(existing.unsubscribe).not.toHaveBeenCalled()
+    expect(res.endpoint).toBe('https://push.example/same')
+  })
+
+  it('replaces a subscription made with a different server key', async () => {
+    // After the VAPID keypair is regenerated, the push service answers every
+    // send for the old subscription with 403 — which the backend never prunes —
+    // so the device would show as subscribed and never receive an alert.
+    const stale = subscriptionFor('https://push.example/stale', 'b2xkLWtleQ')
+    const fresh = subscriptionFor('https://push.example/fresh', 'Zm9vPw')
+    const { subscribe } = installPushEnv({
+      existingSub: stale as unknown as PushSubscription,
+      subscribeResult: fresh as unknown as PushSubscription,
+    })
+
+    const res = await subscribeBrowserPush('Zm9vPw')
+    expect(stale.unsubscribe).toHaveBeenCalledTimes(1)
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    expect(res.endpoint).toBe('https://push.example/fresh')
+  })
+
   it('creates a new push subscription when none exists and throws if incomplete', async () => {
     const newSub = {
       toJSON: () => ({
