@@ -35,8 +35,15 @@ Pipeline = Callable[[uuid.UUID], Awaitable[Any]]
 
 
 def job_lock(job_id: uuid.UUID) -> asyncio.Lock:
-    """Return the per-job asyncio lock, creating it on first access."""
-    return job_locks.setdefault(job_id, asyncio.Lock())
+    """Return the per-job asyncio lock, creating it on first access.
+
+    Not ``setdefault(job_id, asyncio.Lock())``: that builds a throwaway Lock on
+    every call, including the ones for a job that already has one.
+    """
+    lock = job_locks.get(job_id)
+    if lock is None:
+        lock = job_locks[job_id] = asyncio.Lock()
+    return lock
 
 
 async def is_job_running(session: AsyncSession, job_id: uuid.UUID) -> bool:
@@ -74,14 +81,15 @@ async def dispatch(
     log_label: str,
 ) -> str | None:
     """Start a run or record a `skipped/overlapping_run` row. None if job missing."""
-    async with factory() as s:
-        job: BackupJob | None = await s.get(BackupJob, str(job_id))
-    if not job:
-        logger.warning("%s job_id=%s not_found", log_label, job_id)
-        return None
-
     async with job_lock(job_id):
+        # The existence check belongs inside the lock: DELETE takes the same
+        # one, so a trigger queued behind it would otherwise insert a run for a
+        # job that is gone — an IntegrityError instead of a no-op.
         async with factory() as s:
+            job: BackupJob | None = await s.get(BackupJob, str(job_id))
+            if not job:
+                logger.warning("%s job_id=%s not_found", log_label, job_id)
+                return None
             running = await is_job_running(s, job_id)
 
         if running:

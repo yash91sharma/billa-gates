@@ -182,6 +182,49 @@ async def test_unknown_job_is_a_noop(factory):
     assert await _rows(factory) == []
 
 
+async def test_a_job_deleted_while_dispatch_waits_for_its_lock_is_a_noop(factory):
+    """DELETE holds the same lock; a trigger queued behind it must re-read the
+    job once inside, or it inserts a run for a job that no longer exists —
+    an IntegrityError (a 500 for Run Now, a traceback for a scheduled tick)."""
+    await _make_job(factory)
+
+    async def pipeline(run_id):
+        raise AssertionError("must not run")
+
+    lock = run_dispatch.job_lock(JOB_ID)
+    await lock.acquire()
+    try:
+        pending = asyncio.ensure_future(_dispatch(factory, pipeline))
+        await _settle()
+        async with factory() as s:
+            await s.delete(await s.get(BackupJob, str(JOB_ID)))
+            await s.commit()
+    finally:
+        lock.release()
+
+    assert await pending is None
+    assert await _rows(factory) == []
+    assert JOB_ID not in run_dispatch.active_jobs
+
+
+def test_job_lock_builds_a_lock_only_for_a_job_it_has_not_seen(monkeypatch):
+    built = []
+    real = asyncio.Lock
+
+    def counting_lock():
+        built.append(1)
+        return real()
+
+    monkeypatch.setattr(run_dispatch.asyncio, "Lock", counting_lock)
+    job = uuid.uuid4()
+    try:
+        first = run_dispatch.job_lock(job)
+        assert run_dispatch.job_lock(job) is first
+        assert len(built) == 1
+    finally:
+        run_dispatch.job_locks.pop(job, None)
+
+
 async def test_overlap_via_the_in_memory_set_records_a_skipped_row(factory):
     await _make_job(factory)
     run_dispatch.active_jobs.add(JOB_ID)
