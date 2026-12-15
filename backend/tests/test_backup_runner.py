@@ -3933,7 +3933,7 @@ def test_sentinel_is_checked_at_the_mount_root(tmp_path):
     to be — a directory that merely exists proves nothing."""
     (tmp_path / "documents").mkdir()
 
-    with patch("app.services.backup_runner.SOURCES_ROOT", str(tmp_path)):
+    with patch("app.core.paths.SOURCES_ROOT", str(tmp_path)):
         assert REAL_CHECK_MOUNT_FILE_EXISTS("documents") is False
         (tmp_path / "documents" / ".billa_gates_check").touch()
         assert REAL_CHECK_MOUNT_FILE_EXISTS("documents") is True
@@ -3942,7 +3942,7 @@ def test_sentinel_is_checked_at_the_mount_root(tmp_path):
 def test_sentinel_with_missing_mount_directory_is_false(tmp_path):
     """The mount directory itself is gone (unmounted, renamed): no sentinel,
     no run — and no exception out of the probe."""
-    with patch("app.services.backup_runner.SOURCES_ROOT", str(tmp_path)):
+    with patch("app.core.paths.SOURCES_ROOT", str(tmp_path)):
         assert REAL_CHECK_MOUNT_FILE_EXISTS("gone") is False
 
 
@@ -5200,7 +5200,7 @@ def test_destination_sentinel_is_checked_at_the_destination_mount_root(tmp_path)
     """
     (tmp_path / "main").mkdir()
 
-    with patch("app.services.backup_runner.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         assert REAL_CHECK_DESTINATION_MOUNT_FILE_EXISTS("main") is False
         (tmp_path / "main" / ".billa_gates_check").touch()
         assert REAL_CHECK_DESTINATION_MOUNT_FILE_EXISTS("main") is True
@@ -5208,7 +5208,7 @@ def test_destination_sentinel_is_checked_at_the_destination_mount_root(tmp_path)
 
 def test_destination_sentinel_with_a_missing_directory_is_false(tmp_path):
     """A detached drive whose mountpoint is gone: False, not an exception."""
-    with patch("app.services.backup_runner.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         assert REAL_CHECK_DESTINATION_MOUNT_FILE_EXISTS("gone") is False
 
 
@@ -5222,7 +5222,7 @@ def test_destination_sentinel_does_not_accept_a_directory_as_the_marker(tmp_path
     (tmp_path / "main").mkdir()
     (tmp_path / "main" / ".billa_gates_check").mkdir()
 
-    with patch("app.services.backup_runner.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         assert REAL_CHECK_DESTINATION_MOUNT_FILE_EXISTS("main") is True
 
 
@@ -5237,9 +5237,9 @@ def test_the_two_sentinels_probe_different_roots(tmp_path):
     (tmp_path / "sources" / "documents" / ".billa_gates_check").touch()
 
     with (
-        patch("app.services.backup_runner.SOURCES_ROOT", str(tmp_path / "sources")),
+        patch("app.core.paths.SOURCES_ROOT", str(tmp_path / "sources")),
         patch(
-            "app.services.backup_runner.DESTINATIONS_ROOT",
+            "app.core.paths.DESTINATIONS_ROOT",
             str(tmp_path / "destinations"),
         ),
     ):

@@ -87,7 +87,7 @@ async def test_bytes_come_from_the_kernel_verbatim(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main")
@@ -107,7 +107,7 @@ async def test_reserved_bytes_is_the_gap_between_total_and_used_plus_free(tmp_pa
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main")
@@ -120,7 +120,7 @@ async def test_reserved_bytes_is_never_negative(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 700, 400)),
     ):
         m = await measure("main")
@@ -142,7 +142,7 @@ async def test_percent_used_is_used_over_total_not_used_over_used_plus_free(tmp_
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main")
@@ -155,7 +155,7 @@ async def test_percent_used_is_none_when_total_is_zero(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(0, 0, 0)),
     ):
         m = await measure("main")
@@ -173,7 +173,7 @@ async def test_percent_used_can_read_below_100_while_free_is_zero(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 950, 0)),
     ):
         m = await measure("main")
@@ -186,7 +186,7 @@ async def test_percent_used_is_rounded_to_one_decimal(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(3000, 1000, 1900)),
     ):
         m = await measure("main")
@@ -198,7 +198,7 @@ async def test_the_label_and_path_are_reported_on_every_row(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main")
@@ -219,7 +219,7 @@ async def test_a_label_on_the_same_device_as_the_root_is_not_a_separate_mount(tm
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main")
@@ -232,7 +232,7 @@ async def test_a_label_on_a_different_device_is_a_separate_mount(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
         patch.object(os, "stat", side_effect=_fake_stat_with_devices({"main": 99})),
     ):
@@ -250,7 +250,7 @@ async def test_labels_sharing_a_device_are_cross_referenced(tmp_path):
     root = _root(tmp_path, "main", "spare")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         rows = _rows_by_label(await list_usage(["main", "spare"]))
@@ -264,7 +264,7 @@ async def test_a_label_on_its_own_device_shares_with_nobody(tmp_path):
     root = _root(tmp_path, "main", "offsite")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
         patch.object(
             os,
@@ -283,7 +283,7 @@ async def test_unavailable_rows_are_never_cross_referenced(tmp_path):
     root = _root(tmp_path, "main", "offsite")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=OSError(5, "I/O error")),
     ):
         rows = await list_usage(["main", "offsite"])
@@ -304,7 +304,7 @@ async def test_the_sentinel_is_reported_through_the_injected_checker(tmp_path):
         return True
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main", sentinel_check=checker)
@@ -317,7 +317,7 @@ async def test_sentinel_is_unknown_when_no_checker_is_injected(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main")
@@ -334,7 +334,7 @@ async def test_a_raising_sentinel_checker_does_not_fail_the_row(tmp_path):
         raise OSError(13, "Permission denied")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         m = await measure("main", sentinel_check=checker)
@@ -354,7 +354,7 @@ async def test_an_oserror_becomes_that_rows_reason_not_an_exception(tmp_path):
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(
             shutil, "disk_usage", side_effect=OSError(5, "Input/output error")
         ),
@@ -377,7 +377,7 @@ async def test_an_oserror_becomes_that_rows_reason_not_an_exception(tmp_path):
 async def test_a_missing_label_directory_is_unavailable_not_a_crash(tmp_path):
     root = _root(tmp_path)
 
-    with patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(root)):
         m = await measure("gone")
 
     assert m.available is False
@@ -395,7 +395,7 @@ async def test_one_hung_label_does_not_make_the_others_unavailable(tmp_path):
 
     start = time.monotonic()
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=slow_or_fast),
         patch("app.core.fs.FS_PROBE_TIMEOUT_SECONDS", 0.2),
     ):
@@ -420,7 +420,7 @@ async def test_two_hung_labels_cost_one_timeout_not_two(tmp_path):
 
     start = time.monotonic()
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=hung),
         patch("app.core.fs.FS_PROBE_TIMEOUT_SECONDS", 0.2),
     ):
@@ -435,7 +435,7 @@ async def test_list_usage_returns_rows_sorted_by_label(tmp_path):
     root = _root(tmp_path, "b", "a", "c")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         rows = await list_usage(["b", "a", "c"])
@@ -444,7 +444,7 @@ async def test_list_usage_returns_rows_sorted_by_label(tmp_path):
 
 
 async def test_list_usage_with_no_labels_is_empty(tmp_path):
-    with patch.object(destination_usage, "DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         assert await list_usage([]) == []
 
 
@@ -464,7 +464,7 @@ async def test_measurement_is_cached_within_the_ttl(tmp_path):
     calls: list[str] = []
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=_counting_usage(calls)),
     ):
         await measure("main")
@@ -478,7 +478,7 @@ async def test_cache_expires_after_the_ttl(tmp_path):
     calls: list[str] = []
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=_counting_usage(calls)),
     ):
         await measure("main", ttl_seconds=0)
@@ -492,7 +492,7 @@ async def test_cache_is_keyed_by_label(tmp_path):
     calls: list[str] = []
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=_counting_usage(calls)),
     ):
         await measure("main")
@@ -508,7 +508,7 @@ async def test_use_cache_false_forces_a_fresh_probe(tmp_path):
     calls: list[str] = []
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=_counting_usage(calls)),
     ):
         await measure("main")
@@ -522,7 +522,7 @@ async def test_a_fresh_probe_replaces_the_cached_entry(tmp_path):
     reader — Refresh is expected to update the page, not just this response."""
     root = _root(tmp_path, "main")
 
-    with patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(root)):
         with patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)):
             await measure("main")
         with patch.object(shutil, "disk_usage", return_value=_usage(1000, 800, 100)):
@@ -537,7 +537,7 @@ async def test_unavailable_results_are_not_cached(tmp_path):
     """One NAS reboot must not lock the page into 'unavailable' for the TTL."""
     root = _root(tmp_path, "main")
 
-    with patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(root)):
         with patch.object(shutil, "disk_usage", side_effect=OSError(5, "I/O error")):
             first = await measure("main")
         with patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)):
@@ -555,7 +555,7 @@ async def test_invalidate_refreshes_one_label_and_leaves_the_others_cached(tmp_p
     calls: list[str] = []
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", side_effect=_counting_usage(calls)),
     ):
         await measure("main")
@@ -571,7 +571,7 @@ async def test_invalidate_with_no_label_clears_everything(tmp_path):
     root = _root(tmp_path, "main", "offsite")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         await measure("main")
@@ -596,7 +596,7 @@ async def test_measured_at_is_the_time_of_measurement_not_of_the_request(tmp_pat
     root = _root(tmp_path, "main")
 
     with (
-        patch.object(destination_usage, "DESTINATIONS_ROOT", str(root)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(root)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         first = await measure("main")

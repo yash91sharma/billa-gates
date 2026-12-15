@@ -148,7 +148,7 @@ def test_host_repository_is_the_container_path_rebased_onto_the_drive() -> None:
 def test_paths_follow_the_destination_root_the_backups_use() -> None:
     """Never a hand-rolled `/destinations/...`: patching the root moves every
     path the card prints."""
-    with patch.object(repository, "DESTINATIONS_ROOT", "/mnt/drives"):
+    with patch("app.core.paths.DESTINATIONS_ROOT", "/mnt/drives"):
         info = job_commands.build_restore_instructions(
             _make_job(), restore_root_mounted=True
         )

@@ -13,13 +13,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from time import monotonic as _monotonic
 
-from app.core import fs
+from app.core import fs, paths
 from app.core.logging import get_logger, log_call
 from app.core.time import utcnow_naive
 
 logger = get_logger(__name__)
 
-DESTINATIONS_ROOT: str = "/destinations"
 _DEFAULT_TTL_SECONDS: int = 300
 
 SentinelCheck = Callable[[str], bool]
@@ -81,7 +80,7 @@ def _unavailable(label: str, path: str, reason: str) -> Measurement:
 
 
 def build_destination_path(label: str) -> str:
-    return os.path.join(DESTINATIONS_ROOT, label)
+    return os.path.join(paths.DESTINATIONS_ROOT, label)
 
 
 def _device_id(path: str) -> str | None:
@@ -114,7 +113,7 @@ def _measure_label(
 
     filesystem_id = _device_id(path)
     root_id = (
-        _device_id(DESTINATIONS_ROOT)
+        _device_id(paths.DESTINATIONS_ROOT)
         if root_device_id is _UNSET_ROOT_ID
         else root_device_id
     )
@@ -194,7 +193,9 @@ async def list_usage(
     ordered = sorted(labels)
     if not ordered:
         return []
-    root_device_id = await fs.run_probe(_device_id, DESTINATIONS_ROOT, default=None)
+    root_device_id = await fs.run_probe(
+        _device_id, paths.DESTINATIONS_ROOT, default=None
+    )
     rows: list[Measurement] = list(
         await asyncio.gather(
             *(

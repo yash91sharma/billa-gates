@@ -8,13 +8,12 @@ import os
 import shutil
 from enum import Enum
 
-from app.core import fs
+from app.core import fs, paths
 from app.core.logging import get_logger, log_call
 from app.services import restic
 
 logger = get_logger(__name__)
 
-DESTINATIONS_ROOT: str = "/destinations"
 
 RESTIC_RC_REPO_NOT_FOUND: int = 10
 RESTIC_RC_LOCK_FAILED: int = 11
@@ -48,7 +47,7 @@ class RepoOutcome(str, Enum):
 @log_call
 def build_repo_path(destination_label: str, name: str) -> str:
     """Return `/destinations/<destination_label>/<name>`."""
-    return f"{DESTINATIONS_ROOT}/{destination_label}/{name}"
+    return f"{paths.DESTINATIONS_ROOT}/{destination_label}/{name}"
 
 
 @log_call
@@ -97,7 +96,7 @@ async def ensure_repository(
 @log_call
 def _assert_safe_repo_path(repo_path: str) -> str:
     """Normalize `repo_path` and verify it is exactly `<root>/<label>/<name>`."""
-    root = os.path.normpath(DESTINATIONS_ROOT)
+    root = os.path.normpath(paths.DESTINATIONS_ROOT)
     normalized = os.path.normpath(repo_path)
     relative = os.path.relpath(normalized, root)
     parts = relative.split(os.sep)
@@ -105,7 +104,7 @@ def _assert_safe_repo_path(repo_path: str) -> str:
     if relative.startswith("..") or len(parts) != 2 or not all(parts):
         raise RepositoryError(
             f"refusing to operate on '{repo_path}': expected a path of the "
-            f"form '{DESTINATIONS_ROOT}/<destination_label>/<name>'"
+            f"form '{paths.DESTINATIONS_ROOT}/<destination_label>/<name>'"
         )
     return normalized
 

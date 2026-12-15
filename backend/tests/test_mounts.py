@@ -69,7 +69,7 @@ async def test_list_sources_returns_directory_names(client, tmp_path):
     (sources / "documents").mkdir(parents=True)
     (sources / "photos").mkdir()
 
-    with patch("app.api.routes.mounts.SOURCES_ROOT", str(sources)):
+    with patch("app.core.paths.SOURCES_ROOT", str(sources)):
         resp = await client.get("/api/mounts/sources")
     assert resp.status_code == 200
     labels = resp.json()
@@ -83,7 +83,7 @@ async def test_list_sources_filters_files(client, tmp_path):
     (sources / "adir").mkdir()
     (sources / "afile.txt").write_text("not a dir")
 
-    with patch("app.api.routes.mounts.SOURCES_ROOT", str(sources)):
+    with patch("app.core.paths.SOURCES_ROOT", str(sources)):
         resp = await client.get("/api/mounts/sources")
     labels = resp.json()
     assert "adir" in labels
@@ -98,7 +98,7 @@ async def test_list_destinations_returns_directory_names(client, tmp_path):
     (dests / "main").mkdir(parents=True)
     (dests / "offsite").mkdir()
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.get("/api/mounts/destinations")
     assert resp.status_code == 200
     labels = resp.json()
@@ -116,7 +116,7 @@ async def test_rename_destination_success(client, tmp_path):
     await _create_job(client, "docs", "oldlabel")
     await _create_job(client, "photos", "oldlabel")
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={
@@ -142,7 +142,7 @@ async def test_rename_destination_updates_all_jobs(client, tmp_path, engine):
     await _create_job(client, "docs", "oldlabel")
     await _create_job(client, "photos", "oldlabel")
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         await client.post(
             "/api/mounts/destinations/rename",
             json={
@@ -166,7 +166,7 @@ async def test_rename_destination_new_not_mounted_returns_422(client, tmp_path):
 
     await _create_job(client, "docs", "oldlabel")
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={
@@ -182,7 +182,7 @@ async def test_rename_destination_no_jobs_returns_404(client, tmp_path):
     dests = tmp_path / "destinations"
     (dests / "newlabel").mkdir(parents=True)
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={
@@ -199,7 +199,7 @@ async def test_rename_destination_same_label_returns_422(client, tmp_path):
 
     await _create_job(client, "docs", "main")
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={
@@ -247,7 +247,7 @@ async def test_rename_destination_active_run_returns_409(client, tmp_path):
     backup_runner.active_jobs.add(job_uuid)
 
     try:
-        with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+        with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
             resp = await client.post(
                 "/api/mounts/destinations/rename",
                 json={
@@ -267,7 +267,7 @@ async def test_rename_does_not_require_old_label_mounted(client, tmp_path):
 
     await _create_job(client, "docs", "oldlabel")
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={
@@ -315,8 +315,8 @@ async def test_destination_usage_lists_every_directory_under_destinations(
     (dests / "notadrive.txt").write_text("not a dir")
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -334,8 +334,8 @@ async def test_destination_usage_exposes_exactly_the_documented_keys(client, tmp
     (dests / "main").mkdir(parents=True)
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -369,8 +369,8 @@ async def test_destination_usage_reports_the_measured_bytes_and_percent(
     (dests / "main").mkdir(parents=True)
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -397,8 +397,8 @@ async def test_destination_usage_includes_job_count_and_names(client, tmp_path):
     await _create_job(client, "music", "offsite")
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -422,8 +422,8 @@ async def test_destination_usage_lists_a_referenced_label_whose_directory_is_gon
     await _create_job(client, "docs", "detached")
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", side_effect=_usage_only_for_real_dirs()),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -444,8 +444,8 @@ async def test_destination_usage_measured_at_is_the_oldest_row(client, tmp_path)
     (dests / "offsite").mkdir()
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -473,8 +473,8 @@ async def test_destination_usage_one_hung_destination_still_returns_the_others(
 
     start = _time.monotonic()
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", side_effect=slow_or_fast),
         patch("app.core.fs.FS_PROBE_TIMEOUT_SECONDS", 0.2),
     ):
@@ -512,8 +512,8 @@ async def test_destination_usage_missing_root_returns_no_destinations(client, tm
     missing = tmp_path / "nope"
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(missing)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(missing)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(missing)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(missing)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
 
@@ -533,8 +533,8 @@ async def test_destination_usage_refresh_bypasses_the_cache(client, tmp_path):
         return _usage(1000, 600, 300)
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", side_effect=counting),
     ):
         await client.get("/api/mounts/destinations/usage")
@@ -554,8 +554,8 @@ async def test_destination_usage_flags_a_label_that_is_not_its_own_mount(
     (dests / "main").mkdir(parents=True)
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -573,8 +573,8 @@ async def test_destination_usage_cross_references_labels_on_one_filesystem(
     (dests / "spare").mkdir()
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         resp = await client.get("/api/mounts/destinations/usage")
@@ -593,8 +593,8 @@ async def test_destination_usage_reports_the_sentinel_from_the_shared_checker(
     (dests / "main").mkdir(parents=True)
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
         patch(
             "app.services.backup_runner.check_destination_mount_file_exists",
@@ -613,8 +613,8 @@ async def test_the_plain_destinations_list_still_returns_bare_labels(client, tmp
     (dests / "main").mkdir(parents=True)
 
     with (
-        patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)),
-        patch("app.services.destination_usage.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(dests)),
         patch.object(shutil, "disk_usage", return_value=_usage(1000, 600, 300)),
     ):
         plain = await client.get("/api/mounts/destinations")
@@ -635,7 +635,7 @@ async def test_rename_destination_rejects_name_collision_with_409(client, tmp_pa
     await _create_job(client, "docs", "oldlabel", name="Photos")
     await _create_job(client, "music", "newlabel", name="photos")
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={"old_label": "oldlabel", "new_label": "newlabel"},
@@ -657,7 +657,7 @@ async def test_rename_destination_rejects_db_running_row_with_409(
     make_run_row(db_session, job["id"], status=RunStatus.running, finished_at=None)
     await db_session.commit()
 
-    with patch("app.api.routes.mounts.DESTINATIONS_ROOT", str(dests)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(dests)):
         resp = await client.post(
             "/api/mounts/destinations/rename",
             json={"old_label": "oldlabel", "new_label": "newlabel"},

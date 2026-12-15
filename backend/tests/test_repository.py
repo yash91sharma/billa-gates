@@ -36,7 +36,7 @@ def test_build_repo_path_is_keyed_on_name_not_uuid():
 
 
 def test_build_repo_path_honors_patched_root():
-    with patch("app.services.repository.DESTINATIONS_ROOT", "/tmp/dest"):
+    with patch("app.core.paths.DESTINATIONS_ROOT", "/tmp/dest"):
         assert build_repo_path("main", "photos") == "/tmp/dest/main/photos"
 
 
@@ -169,7 +169,7 @@ def _make_repo(tmp_path, label="main", name="photos"):
 
 async def test_remove_repository_deletes_a_real_repo(tmp_path):
     repo = _make_repo(tmp_path)
-    with patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         removed = await remove_repository(str(repo))
 
     assert removed is True
@@ -178,7 +178,7 @@ async def test_remove_repository_deletes_a_real_repo(tmp_path):
 
 async def test_remove_repository_is_noop_when_absent(tmp_path):
     missing = tmp_path / "main" / "gone"
-    with patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         removed = await remove_repository(str(missing))
 
     assert removed is False
@@ -190,7 +190,7 @@ async def test_remove_repository_refuses_directory_without_config(tmp_path):
     plain.mkdir(parents=True)
     (plain / "holiday.jpg").write_text("not a repo")
 
-    with patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         with pytest.raises(RepositoryError, match="not a restic repository"):
             await remove_repository(str(plain))
 
@@ -218,7 +218,7 @@ async def test_remove_repository_rejects_mount_root_before_touching_disk(tmp_pat
     label_dir.mkdir()
     (label_dir / "keepme.txt").write_text("precious")
 
-    with patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)):
+    with patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)):
         with pytest.raises(RepositoryError):
             await remove_repository(str(label_dir))
 
@@ -233,7 +233,7 @@ async def test_remove_repository_uses_a_worker_thread(tmp_path):
     """
     repo = _make_repo(tmp_path)
     with (
-        patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)),
         patch(
             "app.services.repository.asyncio.to_thread", new=AsyncMock()
         ) as to_thread,
@@ -256,7 +256,7 @@ async def test_remove_repository_fails_closed_when_probe_times_out(tmp_path):
         return True
 
     with (
-        patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)),
         patch("app.core.fs.FS_PROBE_TIMEOUT_SECONDS", 0.05),
         patch("app.services.repository.os.path.isdir", side_effect=hung_isdir),
     ):
@@ -267,7 +267,7 @@ async def test_remove_repository_fails_closed_when_probe_times_out(tmp_path):
 async def test_remove_repository_wraps_rmtree_oserror(tmp_path):
     repo = _make_repo(tmp_path)
     with (
-        patch("app.services.repository.DESTINATIONS_ROOT", str(tmp_path)),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path)),
         patch(
             "app.services.repository.shutil.rmtree",
             side_effect=PermissionError("read-only filesystem"),

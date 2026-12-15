@@ -152,8 +152,8 @@ async def test_job_create_and_update_seal_and_open_restic_password(
     fake_settings = Settings(_env_file=None, bg_secret_key=TEST_KEY)
 
     with (
-        patch("app.api.routes.jobs._SOURCES_ROOT", str(tmp_path / "sources")),
-        patch("app.api.routes.jobs._DESTINATIONS_ROOT", str(tmp_path / "destinations")),
+        patch("app.core.paths.SOURCES_ROOT", str(tmp_path / "sources")),
+        patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path / "destinations")),
         patch("app.core.config.settings", fake_settings),
         patch("app.api.routes.jobs.scheduler_module.scheduler") as mock_sched,
     ):

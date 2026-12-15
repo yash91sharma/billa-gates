@@ -17,7 +17,7 @@ from app.api.schemas.mounts import (
     RenameDestinationRequest,
     RenameDestinationResult,
 )
-from app.core import fs
+from app.core import fs, paths
 from app.core.logging import get_logger, log_call
 from app.core.time import utcnow_naive
 from app.db.models import BackupJob
@@ -26,9 +26,6 @@ from app.services import backup_runner, destination_usage, run_dispatch
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/mounts", tags=["mounts"])
-
-SOURCES_ROOT = "/sources"
-DESTINATIONS_ROOT = "/destinations"
 
 
 @log_call
@@ -45,14 +42,14 @@ def _list_dirs(root: str) -> list[str]:
 @log_call
 async def list_sources() -> list[str]:
     """Return directory names under SOURCES_ROOT (empty list on probe timeout)."""
-    return await fs.run_probe(_list_dirs, SOURCES_ROOT, default=[])
+    return await fs.run_probe(_list_dirs, paths.SOURCES_ROOT, default=[])
 
 
 @router.get("/destinations", response_model=list[str])
 @log_call
 async def list_destinations() -> list[str]:
     """Return directory names under DESTINATIONS_ROOT (empty list on timeout)."""
-    return await fs.run_probe(_list_dirs, DESTINATIONS_ROOT, default=[])
+    return await fs.run_probe(_list_dirs, paths.DESTINATIONS_ROOT, default=[])
 
 
 @router.get("/destinations/usage", response_model=DestinationUsageResponse)
@@ -69,7 +66,7 @@ async def destination_usage_report(
 ) -> DestinationUsageResponse:
     """Report capacity for every mounted or job-referenced destination (always 200)."""
     dir_names, job_rows = await asyncio.gather(
-        fs.run_probe(_list_dirs, DESTINATIONS_ROOT, default=[]),
+        fs.run_probe(_list_dirs, paths.DESTINATIONS_ROOT, default=[]),
         session.execute(select(BackupJob.destination_label, BackupJob.name)),
     )
     labels = set(dir_names)
@@ -110,7 +107,7 @@ async def rename_destination(
     session: AsyncSession = Depends(get_session),
 ) -> RenameDestinationResult:
     """Update `destination_label` on all matching BackupJob rows (touches no files)."""
-    new_path = os.path.join(DESTINATIONS_ROOT, body.new_label)
+    new_path = os.path.join(paths.DESTINATIONS_ROOT, body.new_label)
     if not await fs.run_probe(os.path.isdir, new_path, default=False):
         raise HTTPException(
             status_code=422,

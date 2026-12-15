@@ -14,7 +14,7 @@ from typing import Any, TypeVar, cast
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import config as config_module
-from app.core import fs
+from app.core import fs, paths
 from app.core.crypto import open_secret
 from app.core.logging import get_logger, log_call
 from app.db.database import engine
@@ -48,8 +48,6 @@ logger = get_logger(__name__)
 
 T = TypeVar("T")
 
-SOURCES_ROOT: str = "/sources"
-DESTINATIONS_ROOT: str = "/destinations"
 SENTINEL_FILENAME: str = ".billa_gates_check"
 
 RESTIC_RC_REPO_NOT_FOUND: int = repository.RESTIC_RC_REPO_NOT_FOUND
@@ -95,7 +93,7 @@ def _session_factory() -> async_sessionmaker[AsyncSession]:
 @log_call
 def build_source_path(source_label: str) -> str:
     """Return `/sources/<source_label>`."""
-    return os.path.join(SOURCES_ROOT, source_label)
+    return os.path.join(paths.SOURCES_ROOT, source_label)
 
 
 @log_call
@@ -110,7 +108,7 @@ def check_mount_file_exists(source_label: str) -> bool:
 def check_destination_mount_file_exists(destination_label: str) -> bool:
     """Verify the destination mount contains `.billa_gates_check`."""
     return os.path.exists(
-        os.path.join(DESTINATIONS_ROOT, destination_label, SENTINEL_FILENAME)
+        os.path.join(paths.DESTINATIONS_ROOT, destination_label, SENTINEL_FILENAME)
     )
 
 

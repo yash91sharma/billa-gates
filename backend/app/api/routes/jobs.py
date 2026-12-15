@@ -30,7 +30,7 @@ from app.api.schemas.jobs import (
     validate_schedule_value,
 )
 from app.core import config as config_module
-from app.core import fs
+from app.core import fs, paths
 from app.core import scheduler as scheduler_module
 from app.core.crypto import SecretKeyError, open_secret, seal_secret
 from app.core.logging import get_logger, log_call
@@ -58,8 +58,6 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
-_SOURCES_ROOT = "/sources"
-_DESTINATIONS_ROOT = "/destinations"
 _LOCK_DETAIL_LIMIT = 20
 # Each `restic cat lock` derives the repository key (scrypt, tens of MiB), so
 # describing twenty locks at once — twice per unlock — spikes memory on a small
@@ -189,7 +187,9 @@ async def _build_job_response(
 async def _validate_source_mount(source_label: str) -> None:
     """Raise 422 if `/sources/<label>` is not mounted or lacks its sentinel file."""
     dir_ok, sentinel_ok = await asyncio.gather(
-        fs.run_probe(os.path.isdir, f"{_SOURCES_ROOT}/{source_label}", default=False),
+        fs.run_probe(
+            os.path.isdir, f"{paths.SOURCES_ROOT}/{source_label}", default=False
+        ),
         fs.run_probe(
             backup_runner.check_mount_file_exists, source_label, default=False
         ),
@@ -215,12 +215,16 @@ async def _validate_source_mount(source_label: str) -> None:
 async def _validate_mounts(source_label: str, destination_label: str) -> None:
     """Validate source & destination mounts + sentinels concurrently (422 on fail)."""
     src_dir, src_sentinel, dst_dir, dst_sentinel = await asyncio.gather(
-        fs.run_probe(os.path.isdir, f"{_SOURCES_ROOT}/{source_label}", default=False),
+        fs.run_probe(
+            os.path.isdir, f"{paths.SOURCES_ROOT}/{source_label}", default=False
+        ),
         fs.run_probe(
             backup_runner.check_mount_file_exists, source_label, default=False
         ),
         fs.run_probe(
-            os.path.isdir, f"{_DESTINATIONS_ROOT}/{destination_label}", default=False
+            os.path.isdir,
+            f"{paths.DESTINATIONS_ROOT}/{destination_label}",
+            default=False,
         ),
         fs.run_probe(
             backup_runner.check_destination_mount_file_exists,
