@@ -181,6 +181,61 @@ describe('Jobs', () => {
     })
   })
 
+  describe('guards against a second click while a request is in flight', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void
+      let reject!: (err: unknown) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    it('starts one run when Run Now is double-clicked', async () => {
+      // A second POST would record a spurious skipped run and show an error.
+      const user = userEvent.setup()
+      const pending = deferred<{ run_id: string }>()
+      vi.mocked(api.triggerRun).mockReturnValue(pending.promise)
+      vi.mocked(api.listJobs).mockResolvedValue([makeJob({ id: 'job-1' })])
+      renderWithProviders(<Jobs />)
+      await waitFor(() => screen.getByText('Test Job'))
+      await user.dblClick(screen.getByRole('button', { name: /run now/i }))
+      expect(api.triggerRun).toHaveBeenCalledTimes(1)
+      pending.resolve({ run_id: 'run-abc' })
+    })
+
+    it('disables the delete confirmation while the delete is in flight', async () => {
+      // Removing a repository can take minutes; a second click reported
+      // "failed to delete" for a delete that had worked.
+      const user = userEvent.setup()
+      const pending = deferred<void>()
+      vi.mocked(api.deleteJob).mockReturnValue(pending.promise)
+      vi.mocked(api.listJobs).mockResolvedValue([makeJob({ id: 'job-1' })])
+      renderWithProviders(<Jobs />)
+      await waitFor(() => screen.getByText('Test Job'))
+      await user.click(screen.getByRole('button', { name: /delete/i }))
+      const confirm = await screen.findByRole('button', { name: /yes.*delete/i })
+      await user.click(confirm)
+      await waitFor(() => expect(confirm).toBeDisabled())
+      await user.click(confirm)
+      expect(api.deleteJob).toHaveBeenCalledTimes(1)
+      pending.resolve()
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(screen.queryByText(/failed to delete/i)).not.toBeInTheDocument()
+    })
+
+    it('says so when enabling or disabling a job fails', async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.disableJob).mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
+      vi.mocked(api.listJobs).mockResolvedValue([makeJob({ id: 'job-1', enabled: true })])
+      renderWithProviders(<Jobs />)
+      await waitFor(() => screen.getByText('Test Job'))
+      await user.click(screen.getByRole('switch', { name: /enabled/i }))
+      expect(await screen.findByText(/could not disable/i)).toBeInTheDocument()
+    })
+  })
+
   describe('Run Now action', () => {
     it('calls triggerRun when Run Now is clicked', async () => {
       const user = userEvent.setup()

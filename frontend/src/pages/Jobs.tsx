@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { HardDriveDownload, Play, Plus, Trash2 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -41,6 +41,12 @@ export default function Jobs() {
   const [deleteRepository, setDeleteRepository] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+  const [deletePending, setDeletePending] = useState(false)
+  // Refs, not state: a double-click delivers both clicks before a re-render,
+  // so only a ref can see the first one. Same guard JobDetail uses.
+  const runPendingRef = useRef(false)
+  const deletePendingRef = useRef(false)
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [createConflict, setCreateConflict] = useState<ConflictingJob | null>(null)
@@ -81,6 +87,8 @@ export default function Jobs() {
   }
 
   async function handleRunNow(job: BackupJob) {
+    if (runPendingRef.current) return
+    runPendingRef.current = true
     setRunError(null)
     try {
       const result = await api.triggerRun(job.id)
@@ -92,10 +100,13 @@ export default function Jobs() {
       } else {
         setRunError('Failed to trigger run.')
       }
+    } finally {
+      runPendingRef.current = false
     }
   }
 
   async function handleToggleEnabled(job: BackupJob) {
+    setToggleError(null)
     try {
       if (job.enabled) {
         await api.disableJob(job.id)
@@ -104,7 +115,9 @@ export default function Jobs() {
       }
       refetch()
     } catch {
-      // ignore toggle errors
+      // Swallowing this left the switch where it was with no word why, which
+      // reads as a schedule that changed when it did not.
+      setToggleError(`Could not ${job.enabled ? 'disable' : 'enable'} “${job.name}”.`)
     }
   }
 
@@ -116,7 +129,9 @@ export default function Jobs() {
   }
 
   async function handleConfirmDelete() {
-    if (!jobToDelete) return
+    if (!jobToDelete || deletePendingRef.current) return
+    deletePendingRef.current = true
+    setDeletePending(true)
     setDeleteError(null)
     try {
       await api.deleteJob(jobToDelete.id, deleteRepository)
@@ -135,6 +150,9 @@ export default function Jobs() {
       )
       setJobToDelete(null)
       setDeleteRepository(false)
+    } finally {
+      deletePendingRef.current = false
+      setDeletePending(false)
     }
   }
 
@@ -153,7 +171,7 @@ export default function Jobs() {
         }
       />
 
-      {(runError || deleteError) && (
+      {(runError || deleteError || toggleError) && (
         <div className="mb-4 space-y-2">
           {runError && (
             <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -163,6 +181,11 @@ export default function Jobs() {
           {deleteError && (
             <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
               {deleteError}
+            </p>
+          )}
+          {toggleError && (
+            <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              {toggleError}
             </p>
           )}
         </div>
@@ -351,6 +374,7 @@ export default function Jobs() {
               size="lg"
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={handleConfirmDelete}
+              disabled={deletePending}
             >
               {deleteRepository ? 'Yes, Delete Job and Repository' : 'Yes, Delete'}
             </Button>
