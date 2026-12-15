@@ -65,10 +65,24 @@ def failure_slug(rc: int) -> str:
 def format_step_error(
     operation: str, rc: int, stderr: str, *, command: str = ""
 ) -> str:
-    """Format a non-backup step's error column: headline plus optional stderr."""
+    """Format a non-backup step's error column: headline plus a stderr tail.
+
+    The stderr reaching here is read whole by `communicate()`, and a damaged
+    repository makes `restic check --read-data` print an error per bad pack,
+    so only the tail is kept — restic's verdict is its last line.
+    """
     parts = [describe_restic_failure(operation, rc, stderr, command=command)]
-    if rc != NO_EXIT_CODE and stderr.strip():
-        parts.extend(("", stderr.strip()))
+    text = stderr.strip()
+    if rc != NO_EXIT_CODE and text:
+        parts.append("")
+        if len(text) > MAX_STDERR_TAIL_CHARS:
+            omitted = len(text) - MAX_STDERR_TAIL_CHARS
+            parts.append(
+                f"... {omitted} earlier character(s) of restic's output omitted; "
+                f"the last {MAX_STDERR_TAIL_CHARS} follow:"
+            )
+            text = text[-MAX_STDERR_TAIL_CHARS:]
+        parts.append(text)
     return "\n".join(parts)
 
 

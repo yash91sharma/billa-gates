@@ -18,6 +18,7 @@ import pytest
 from app.services.run_output import (
     FAILED_ITEM_PARSE_LIMIT,
     MAX_REPORTED_FAILED_ITEMS,
+    MAX_STDERR_TAIL_CHARS,
     NO_EXIT_CODE,
     RETENTION_SKIPPED_PARTIAL_NOTE,
     describe_restic_failure,
@@ -518,6 +519,31 @@ def test_format_step_error_keeps_restics_own_words_below_the_headline():
     assert "exit code 1" in out
     assert "Fatal: disk full" in out
     assert out.index("exit code 1") < out.index("Fatal: disk full")
+
+
+def test_format_step_error_bounds_restics_stderr_to_its_tail():
+    """check/prune/forget/cat-config stderr is read whole by `communicate()`;
+    on a damaged repository `restic check --read-data` prints an error per bad
+    pack, and the full text used to land in a column RunDetail loads on every
+    view. Keep the tail: restic's verdict is its last line."""
+    flood = "\n".join(
+        f"error for pack {i:08d}: ciphertext verification failed"
+        for i in range(100_000)
+    )
+    stderr = flood + "\nFatal: repository contains errors"
+
+    out = format_step_error("Integrity check", 1, stderr, command="check")
+
+    assert len(out) <= MAX_STDERR_TAIL_CHARS + 512
+    assert out.startswith("Integrity check failed with restic exit code 1")
+    assert out.endswith("Fatal: repository contains errors")
+    assert "omitted" in out
+
+
+def test_format_step_error_leaves_short_stderr_untouched():
+    """The cap must not add noise to the ordinary case."""
+    out = format_step_error("Prune", 1, "Fatal: disk full")
+    assert "omitted" not in out
 
 
 def test_format_step_error_is_never_empty():
