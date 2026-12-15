@@ -46,6 +46,7 @@ from app.db.models import (
 )
 from app.services import (
     backup_runner,
+    destination_usage,
     job_commands,
     repository,
     restic,
@@ -605,6 +606,12 @@ async def delete_job(
                 job_id,
                 removed,
             )
+            # Both caches would otherwise keep describing a repository that is
+            # gone: the drive's usage for up to 300s, and its snapshots to a job
+            # recreated under the same name. Same non-raising calls the
+            # pipelines make in their ``finally``.
+            snapshot_listing.invalidate(repo_path)
+            destination_usage.invalidate(job.destination_label)
 
         scheduler_module.remove_job(job_id)
         job_name = job.name

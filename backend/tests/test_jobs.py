@@ -2139,6 +2139,38 @@ async def test_delete_job_removes_repository_when_requested(client):
     remove.assert_awaited_once_with("/destinations/main/photos")
 
 
+async def test_deleting_the_repository_drops_its_cached_snapshots_and_usage(client):
+    """A removed repository must not keep answering from either TTL cache.
+
+    Without this, Destinations showed the deleted repo's bytes for up to 300s,
+    and a job recreated under the same name listed the deleted snapshots.
+    """
+    from app.services import destination_usage, snapshot_listing
+
+    with patch("os.path.isdir", return_value=True):
+        created = (
+            await client.post("/api/jobs", json=make_job_payload(name="photos"))
+        ).json()
+
+    repo = "/destinations/main/photos"
+    snapshot_listing._cache[repo] = ([{"snapshot_id": "gone"}], float("inf"))
+    snapshot_listing._cache["/destinations/main/other"] = ([], float("inf"))
+    destination_usage._cache["main"] = (object(), float("inf"))
+    try:
+        with patch("app.services.repository.remove_repository", return_value=True):
+            resp = await client.delete(
+                f"/api/jobs/{created['id']}?delete_repository=true"
+            )
+        assert resp.status_code == 204
+        assert repo not in snapshot_listing._cache
+        assert "main" not in destination_usage._cache
+        # Scoped: another repository's cached listing is left alone.
+        assert "/destinations/main/other" in snapshot_listing._cache
+    finally:
+        snapshot_listing._clear_cache()
+        destination_usage._clear_cache()
+
+
 async def test_delete_job_keeps_job_when_repository_removal_fails(client):
     """A refused rmtree must leave job and repo consistent, not half-deleted."""
     from app.services.repository import RepositoryError
