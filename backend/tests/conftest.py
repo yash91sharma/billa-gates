@@ -14,6 +14,7 @@ TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 @pytest_asyncio.fixture
 async def engine():
+    from app.db.database import attach_sqlite_pragmas
     from app.db.models import Base
 
     eng = create_async_engine(
@@ -21,6 +22,9 @@ async def engine():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    # The production pragmas, foreign_keys=ON above all: without it no test
+    # exercises ON DELETE CASCADE or sees the IntegrityError production would.
+    attach_sqlite_pragmas(eng)
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield eng

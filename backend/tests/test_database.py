@@ -38,3 +38,16 @@ async def test_sqlite_pragmas_enable_wal_foreign_keys_and_busy_timeout(tmp_path)
         assert busy == 5000
     finally:
         await eng.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_test_engine_enforces_foreign_keys_like_production(engine):
+    """The shared `engine` fixture must run the app's pragmas.
+
+    Production enables `foreign_keys=ON`; a test engine without it never
+    exercises `ON DELETE CASCADE` and passes code that would raise an
+    IntegrityError against the real database.
+    """
+    async with engine.connect() as conn:
+        fk = (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one()
+    assert fk == 1
