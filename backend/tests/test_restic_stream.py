@@ -489,6 +489,23 @@ def test_bounded_output_keeps_the_tail_when_a_flood_fills_the_cap():
     assert "more output line(s) omitted" in text
 
 
+def test_bounded_output_keeps_a_full_length_final_line_in_the_tail():
+    """A line cut to the per-line cap must still fit the reserved tail.
+
+    The marker used to be appended *after* cutting to the cap, so a cut line
+    was longer than the whole tail and was evicted the moment it arrived —
+    losing exactly the last line the tail exists to keep.
+    """
+    out = BoundedOutput(password="")
+    for i in range(5000):
+        out.add(f"line {i} " + "z" * 60)
+    out.add("Fatal: " + "q" * (MAX_RETAINED_LINE_CHARS * 2))
+
+    text = out.text()
+    assert text.rstrip().endswith("…<truncated>")
+    assert "Fatal: qqq" in text
+
+
 def test_bounded_output_stays_bounded_once_it_keeps_a_tail():
     """The tail is carved out of the existing budget, not added to it — the
     ceiling that lets this string sit in a row read on every run-detail fetch

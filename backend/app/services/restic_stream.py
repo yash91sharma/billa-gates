@@ -14,6 +14,7 @@ logger = get_logger(__name__)
 MAX_RETAINED_OUTPUT_CHARS: int = 256 * 1024
 MAX_RETAINED_LINE_CHARS: int = 8 * 1024
 MAX_RETAINED_TAIL_CHARS: int = 8 * 1024
+_TRUNCATED_MARKER = "…<truncated>"
 STREAM_CHUNK_BYTES: int = 65536
 
 SCAN_STABLE_SECONDS: float = 30.0
@@ -239,6 +240,10 @@ class BoundedOutput:
         self._max_chars = max_chars
         self._tail_max = min(tail_chars, max_chars // 2)
         self._head_max = max_chars - self._tail_max
+        # A cut line, marker included, must fit the tail with its newline —
+        # otherwise the tail evicts it on arrival, and on a flood that is the
+        # final line explaining the failure.
+        self._line_max = max(min(MAX_RETAINED_LINE_CHARS, self._tail_max - 1), 0)
         self._lines: list[str] = []
         self._chars = 0
         self._dropped = 0
@@ -249,8 +254,9 @@ class BoundedOutput:
         return line.replace(self._password, "") if self._password else line
 
     def add(self, line: str, *, force: bool = False) -> None:
-        if len(line) > MAX_RETAINED_LINE_CHARS:
-            line = line[:MAX_RETAINED_LINE_CHARS] + "…<truncated>"
+        if len(line) > self._line_max:
+            keep = max(self._line_max - len(_TRUNCATED_MARKER), 0)
+            line = line[:keep] + _TRUNCATED_MARKER
         if force or (not self._dropped and self._chars + len(line) <= self._head_max):
             self._lines.append(line)
             self._chars += len(line) + 1
