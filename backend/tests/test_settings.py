@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import AppSettings
@@ -157,6 +158,30 @@ async def test_restic_update_check_update_available(client, engine):
     assert resp.status_code == 200
     assert resp.json()["update_available"] is True
     assert resp.json()["latest"] == "0.19.1"
+
+
+@pytest.mark.parametrize(
+    ("current", "tag", "expected"),
+    [
+        ("0.21.0", "v0.20.0", False),  # running newer than the latest release
+        ("0.9.1", "v0.10.0", True),  # numeric, not string, order
+        ("0.20.0", "v0.20.0", False),
+        ("0.20.0-dev", "v0.20.0", True),  # unparseable: fall back to inequality
+    ],
+)
+async def test_restic_update_check_compares_versions_not_strings(
+    client, engine, current, tag, expected
+):
+    await _seed_restic_version(engine, current)
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"tag_name": tag}
+    mock_http = AsyncMock()
+    mock_http.__aenter__.return_value = mock_http
+    mock_http.get.return_value = mock_resp
+
+    with patch("httpx.AsyncClient", return_value=mock_http):
+        resp = await client.get("/api/settings/restic-update-check")
+    assert resp.json()["update_available"] is expected
 
 
 async def test_restic_update_check_github_unreachable(client, engine):

@@ -96,8 +96,28 @@ async def restic_update_check(
     return ResticUpdateCheck(
         current=current,
         latest=latest,
-        update_available=None if latest is None else (latest != current),
+        update_available=None if latest is None else _is_newer(latest, current),
     )
+
+
+def _parse_version(version: str) -> tuple[int, ...] | None:
+    """`0.20.0` → (0, 20, 0); None for anything that is not dotted integers."""
+    parts = version.split(".")
+    if not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def _is_newer(latest: str, current: str) -> bool:
+    """Whether `latest` is a newer release than `current`.
+
+    Compared as numbers: a plain `!=` offered an "update" to a build newer than
+    the latest release. A version that does not parse falls back to `!=`.
+    """
+    latest_v, current_v = _parse_version(latest), _parse_version(current)
+    if latest_v is None or current_v is None:
+        return latest != current
+    return latest_v > current_v
 
 
 @health_router.get("/health", response_model=HealthResponse)
