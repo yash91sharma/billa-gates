@@ -15,6 +15,7 @@ import { Input } from '../components/ui/input'
 import { Separator } from '../components/ui/separator'
 import { TooltipProvider } from '../components/ui/tooltip'
 import * as api from '../lib/api'
+import { RESTIC_UPDATE_STALE_MS } from '../lib/queryClient'
 import { queryKeys } from '../lib/queryKeys'
 
 export default function Settings() {
@@ -41,6 +42,7 @@ export default function Settings() {
   const { data: updateCheck, refetch: refetchUpdateCheck } = useQuery({
     queryKey: queryKeys.resticUpdate,
     queryFn: api.checkResticUpdate,
+    staleTime: RESTIC_UPDATE_STALE_MS,
   })
 
   const { data: destinations } = useQuery({

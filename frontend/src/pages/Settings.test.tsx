@@ -552,6 +552,33 @@ describe('Settings', () => {
     })
   })
 
+  describe('the restic release check', () => {
+    it('is not repeated when Settings is opened again within the hour', async () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      vi.mocked(api.getSettings).mockResolvedValue(makeSettings())
+      const tree = () => (
+        <MemoryRouter>
+          <QueryClientProvider client={qc}>
+            <TooltipProvider>
+              <Settings />
+            </TooltipProvider>
+          </QueryClientProvider>
+        </MemoryRouter>
+      )
+
+      const first = render(tree())
+      await waitFor(() => expect(api.checkResticUpdate).toHaveBeenCalledTimes(1))
+      first.unmount()
+
+      render(tree())
+      await screen.findByRole('button', { name: /save/i })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(api.checkResticUpdate).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('cache synchronization and dirty form safety', () => {
     it('does not clobber unsaved edits on background refetch and updates cache on save', async () => {
       const user = userEvent.setup()
