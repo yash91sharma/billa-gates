@@ -6,14 +6,13 @@ import { Link } from 'react-router-dom'
 import EmptyState from '../components/EmptyState'
 import PageHeader from '../components/PageHeader'
 import RunStatusBadge from '../components/RunStatusBadge'
-import { StopRunDialog, type StopRunDialogProps } from '../components/StopRunDialog'
+import { StopRunDialog } from '../components/StopRunDialog'
 import TableSkeleton from '../components/TableSkeleton'
 import TriggeredByIcon from '../components/TriggeredByIcon'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'
 
-export { StopRunDialog, type StopRunDialogProps }
 import {
   Table,
   TableBody,

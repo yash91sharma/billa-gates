@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Outlet } from 'react-router-dom'
 import billaLogo from '@/assets/billa.png'
+import { queryKeys } from '@/lib/queryKeys'
 import { useSessionLock } from '@/lib/sessionLock'
 import type { AuthState } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -43,7 +44,7 @@ export default function Layout() {
   const [expanded, setExpanded] = useState(readStoredExpanded)
   const [mobileOpen, setMobileOpen] = useState(false)
   const queryClient = useQueryClient()
-  const authState = queryClient.getQueryData<AuthState>(['authState'])
+  const authState = queryClient.getQueryData<AuthState>(queryKeys.authState)
   const { coverVisible } = useSessionLock({
     idleTimeoutSeconds: authState?.idle_timeout_seconds,
   })
