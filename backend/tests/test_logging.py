@@ -693,3 +693,19 @@ async def test_middleware_resets_request_id_on_unhandled_exception():
             await ac.get("/boom")
 
     assert get_request_id() is None
+
+
+async def test_auth_routes_never_log_the_browser_session_cookie(anon_client, caplog):
+    """FastAPI hands the `bg_browser` cookie to the auth handlers as a kwarg
+    of that name, and @log_call logs every kwarg at DEBUG — so the cookie's
+    own name must be redacted, not just `browser_token`."""
+    cookie_value = "bgbrowsercookie-0123456789abcdef"
+    setup_logging()
+    with caplog.at_level(logging.DEBUG):
+        resp = await anon_client.get(
+            "/api/auth/state", headers={"Cookie": f"bg_browser={cookie_value}"}
+        )
+    assert resp.status_code == 200
+    joined = " ".join(r.getMessage() for r in caplog.records)
+    assert "bg_browser" in joined  # the handler call was logged…
+    assert cookie_value not in joined  # …without the cookie's value

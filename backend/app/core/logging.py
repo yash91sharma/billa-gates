@@ -49,6 +49,9 @@ SENSITIVE_FIELDS: set[str] = {
     "bg_secret_key",
     "tab_token",
     "browser_token",
+    # The same browser token under the cookie's own name: FastAPI passes it to
+    # the auth handlers as the `bg_browser` kwarg, which @log_call logs.
+    "bg_browser",
     "session_token",
     "private_key",
     "private_key_pem",
