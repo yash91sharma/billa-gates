@@ -206,8 +206,16 @@ async def crash(
 
 
 @log_call
-async def trim_history(factory: SessionFactory, job_id: str) -> None:
-    """Delete oldest `backup_runs` rows beyond `AppSettings.keep_last_runs`."""
+async def trim_history(
+    factory: SessionFactory, job_id: str, *, keep_run_id: str | None = None
+) -> None:
+    """Delete oldest `backup_runs` rows beyond `AppSettings.keep_last_runs`.
+
+    `keep_run_id` is never deleted: it is the run whose pipeline is trimming.
+    Every schedule tick during a long run records a `skipped` row that starts
+    later, so by `started_at` the finishing run can fall past the limit — and
+    its completion push has just linked to it.
+    """
     async with factory() as s:
         settings: AppSettings | None = await s.get(AppSettings, 1)
         keep_n = settings.keep_last_runs if settings else DEFAULT_KEEP_LAST_RUNS
@@ -224,6 +232,8 @@ async def trim_history(factory: SessionFactory, job_id: str) -> None:
             .scalars()
             .all()
         )
+        if keep_run_id is not None:
+            excess = [run_id for run_id in excess if run_id != keep_run_id]
         if not excess:
             return
         for start in range(0, len(excess), 500):

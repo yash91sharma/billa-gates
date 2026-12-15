@@ -119,6 +119,58 @@ async def test_step2_empty_password_marks_run_failed(engine):
     assert run.check_status is not None
 
 
+async def test_a_backup_outlasting_its_history_limit_keeps_its_own_run_row(engine):
+    """A backup longer than keep_last_runs x its interval collects that many
+    later-starting `skipped` rows; the pipeline's history trim must not
+    delete the run it is finishing."""
+    from datetime import timedelta
+
+    from app.db.models import AppSettings, BackupRun, RunStatus, TriggeredBy
+
+    await _setup_job(engine)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    async with factory() as s:
+        settings = await s.get(AppSettings, 1)
+        settings.keep_last_runs = 2
+        s.add(
+            BackupRun(
+                id=run_id,
+                job_id=str(JOB_ID),
+                status=RunStatus.running,
+                triggered_by=TriggeredBy.scheduler,
+                started_at=now - timedelta(hours=10),
+            )
+        )
+        for hours_ago in (3, 2, 1):
+            s.add(
+                BackupRun(
+                    id=str(uuid.uuid4()),
+                    job_id=str(JOB_ID),
+                    status=RunStatus.skipped,
+                    triggered_by=TriggeredBy.scheduler,
+                    started_at=now - timedelta(hours=hours_ago),
+                    finished_at=now - timedelta(hours=hours_ago),
+                )
+            )
+        await s.commit()
+
+    with (
+        patch("app.services.restic.restic_cat_config", return_value=(0, '{"v":2}', "")),
+        patch(
+            "app.services.restic.restic_backup",
+            return_value=(0, json.dumps(BACKUP_SUMMARY), "", BACKUP_SUMMARY),
+        ),
+        patch("app.services.restic.restic_prune", return_value=(0, "", "")),
+        patch("app.services.run_notifications.send_all"),
+    ):
+        await run_backup(JOB_ID, uuid.UUID(run_id))
+
+    run = await _get_run(engine, run_id)
+    assert run.status == RunStatus.success
+
+
 # ── Step 4: init check ────────────────────────────────────────────────────────
 
 

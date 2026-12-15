@@ -482,6 +482,33 @@ async def test_trim_history_without_a_settings_row_falls_back_to_100(factory):
     assert set(kept) == set(ids)
 
 
+async def test_trim_history_never_deletes_the_run_that_is_finishing(factory):
+    """Every schedule tick during a long backup records a `skipped` row that
+    *starts later* than the backup. Ordered by `started_at`, enough of them
+    push the backup itself past `keep_last_runs` — and the trim in that run's
+    own `finally` deleted the row its completion push had just linked to."""
+    await _make_job(factory)
+    async with factory() as s:
+        s.add(AppSettings(id=1, keep_last_runs=2))
+        await s.commit()
+    finishing = await _make_run(factory, status=RunStatus.success, started_ago=36000)
+    skipped = [
+        await _make_run(factory, status=RunStatus.skipped, started_ago=ago)
+        for ago in (3600, 2400, 1200)
+    ]
+
+    await run_records.trim_history(factory, JOB_ID, keep_run_id=finishing)
+
+    async with factory() as s:
+        kept = set(
+            (await s.execute(select(BackupRun.id).where(BackupRun.job_id == JOB_ID)))
+            .scalars()
+            .all()
+        )
+    # The newest `keep_last_runs` rows, plus the run that is finishing.
+    assert kept == {finishing, *skipped[-2:]}
+
+
 # ── A row that is not there ──────────────────────────────────────────────────
 
 

@@ -315,7 +315,7 @@ async def _run_pipeline(
         await run_records.crash(factory, run_id, **crash_columns(exc))
     finally:
         destination_usage.invalidate(job.destination_label)
-        await run_records.trim_history(factory, str(job_id))
+        await run_records.trim_history(factory, str(job_id), keep_run_id=str(run_id))
         logger.info("job_id=%s run_id=%s %s_completed", job_id, run_id, kind)
 
 
