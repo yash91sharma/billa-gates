@@ -186,9 +186,7 @@ async def _build_job_response(
 
 
 @log_call
-async def _validate_source_mount(
-    source_label: str, *, refuse_create: bool = False
-) -> None:
+async def _validate_source_mount(source_label: str) -> None:
     """Raise 422 if `/sources/<label>` is not mounted or lacks its sentinel file."""
     dir_ok, sentinel_ok = await asyncio.gather(
         fs.run_probe(os.path.isdir, f"{_SOURCES_ROOT}/{source_label}", default=False),
@@ -203,13 +201,12 @@ async def _validate_source_mount(
         )
     if not sentinel_ok:
         source_path = backup_runner.build_source_path(source_label)
-        suffix = " Refusing to create the job." if refuse_create else ""
         raise HTTPException(
             status_code=422,
             detail=(
                 f"Backup source '{source_path}' has no '.billa_gates_check' "
                 f"sentinel file at its root — the drive is probably not "
-                f"attached, or that folder is not the one you meant.{suffix}"
+                "attached, or that folder is not the one you meant."
             ),
         )
 

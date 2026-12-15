@@ -97,7 +97,7 @@ def _skipped_step(
 
 
 def _backup_run_commands(
-    job: BackupJob, repo_path: str, env: dict[str, str], *, auto_unlock: bool
+    job: BackupJob, env: dict[str, str], *, auto_unlock: bool
 ) -> list[dict[str, Any]]:
     """The pipeline in run_backup order (app/services/backup_runner.py)."""
     source_path: str = backup_runner.build_source_path(job.source_label)
@@ -359,7 +359,7 @@ def build_job_commands(
     env: dict[str, str] = _env_for_display(repo_path)
 
     return [
-        *_backup_run_commands(job, repo_path, env, auto_unlock=auto_unlock),
+        *_backup_run_commands(job, env, auto_unlock=auto_unlock),
         *_on_demand_commands(env),
     ]
 
