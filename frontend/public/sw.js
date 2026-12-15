@@ -14,6 +14,29 @@ const CACHE_NAME = 'billa-gates-assets-v1'
 // safe to cache forever. Anything else falls through to the network untouched.
 const HASHED_ASSET_PREFIX = '/static/assets/'
 
+// `index-abc123.js` → `index|js`: what stays the same across builds of one
+// asset. Null for a name that does not look like `<name>-<hash>.<ext>`.
+function assetIdentity(pathname) {
+  const file = pathname.slice(pathname.lastIndexOf('/') + 1)
+  const dot = file.lastIndexOf('.')
+  const dash = file.lastIndexOf('-', dot)
+  if (dot <= 0 || dash <= 0) return null
+  return `${file.slice(0, dash)}|${file.slice(dot + 1)}`
+}
+
+// The cache name never changes, so each release's bundles would otherwise stay
+// cached forever. Once a new build of an asset is stored, drop the old ones.
+async function dropPreviousBuilds(cache, url) {
+  const identity = assetIdentity(url.pathname)
+  if (!identity) return
+  for (const request of await cache.keys()) {
+    const other = new URL(request.url)
+    if (other.href !== url.href && assetIdentity(other.pathname) === identity) {
+      await cache.delete(request)
+    }
+  }
+}
+
 function safePushPath(raw) {
   if (typeof raw !== 'string') return '/'
   if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\') || /\s/.test(raw)) {
@@ -54,11 +77,17 @@ async function openNotificationTarget(clientsApi, scopeUrl, rawPath) {
   const list = await clientsApi.matchAll({ type: 'window', includeUncontrolled: true })
   for (const client of list) {
     if (new URL(client.url).origin === origin) {
-      if ('navigate' in client && typeof client.navigate === 'function') {
-        await client.navigate(target)
+      try {
+        if ('navigate' in client && typeof client.navigate === 'function') {
+          await client.navigate(target)
+        }
+        await client.focus()
+        return
+      } catch {
+        // navigate() rejects for a window this worker does not control (after a
+        // hard reload, say). Open the target instead of doing nothing.
+        break
       }
-      await client.focus()
-      return
     }
   }
   await clientsApi.openWindow(target)
@@ -107,7 +136,10 @@ self.addEventListener('fetch', (event) => {
 
       const response = await fetch(request)
       if (response && response.ok) {
-        cache.put(request, response.clone())
+        cache
+          .put(request, response.clone())
+          .then(() => dropPreviousBuilds(cache, url))
+          .catch(() => {})
       }
       return response
     })()

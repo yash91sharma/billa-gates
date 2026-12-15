@@ -32,6 +32,10 @@ class FakeCache {
     this.entries.set(request.url, response)
   })
   match = vi.fn(async (request: { url: string }) => this.entries.get(request.url))
+  keys = vi.fn(async () => [...this.entries.keys()].map((url) => ({ url })))
+  delete = vi.fn(async (request: { url: string } | string) =>
+    this.entries.delete(typeof request === 'string' ? request : request.url)
+  )
 }
 
 /** A minimal CacheStorage over named FakeCaches. */
@@ -305,6 +309,37 @@ describe('immutable hashed build assets', () => {
     }
   })
 
+  it('drops the previous build of an asset once its replacement is cached', async () => {
+    // The cache name never changes, so without this every release's bundles
+    // stayed cached forever.
+    const cache = new FakeCache()
+    const oldJs = `${ORIGIN}/static/assets/index-old11111.js`
+    const oldCss = `${ORIGIN}/static/assets/index-old22222.css`
+    const otherFont = `${ORIGIN}/static/assets/geist-latin-ext-aaaa1111.woff2`
+    for (const url of [oldJs, oldCss, otherFont]) cache.entries.set(url, makeResponse(url))
+    sw.cacheStorage.caches.set(CACHE_NAME, cache)
+
+    await dispatchFetch(sw.handlers, { url: `${ORIGIN}/static/assets/index-new33333.js` })
+    await vi.waitFor(() => expect(cache.entries.has(oldJs)).toBe(false))
+
+    expect(cache.entries.has(`${ORIGIN}/static/assets/index-new33333.js`)).toBe(true)
+    // Same name, different type: a different asset.
+    expect(cache.entries.has(oldCss)).toBe(true)
+    expect(cache.entries.has(otherFont)).toBe(true)
+  })
+
+  it('keeps an unrelated asset whose name only starts the same way', async () => {
+    const cache = new FakeCache()
+    const latinExt = `${ORIGIN}/static/assets/geist-latin-ext-aaaa1111.woff2`
+    cache.entries.set(latinExt, makeResponse('ext'))
+    sw.cacheStorage.caches.set(CACHE_NAME, cache)
+
+    await dispatchFetch(sw.handlers, { url: `${ORIGIN}/static/assets/geist-latin-bbbb2222.woff2` })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(cache.entries.has(latinExt)).toBe(true)
+  })
+
   it('uses one versioned cache name for every asset', async () => {
     await dispatchFetch(sw.handlers, { url: ASSET })
     await dispatchFetch(sw.handlers, { url: `${ORIGIN}/static/assets/other-xyz789.css` })
@@ -359,6 +394,32 @@ describe('web push and notification click handling', () => {
       await waitPromise
       expect(sw.scope.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/`)
     }
+  })
+
+  it('opens a window when the existing one cannot be navigated', async () => {
+    // client.navigate() rejects for a window this worker does not control
+    // (after a hard reload, say); that used to skip focus and openWindow both,
+    // so the tap did nothing.
+    const uncontrolled = {
+      url: `${ORIGIN}/jobs`,
+      navigate: vi.fn(async () => {
+        throw new TypeError('not controlled')
+      }),
+      focus: vi.fn(async () => undefined),
+    }
+    sw.scope.clients.matchAll.mockResolvedValueOnce([uncontrolled] as never)
+
+    const clickHandler = sw.handlers.get('notificationclick')
+    let waitPromise: Promise<unknown> | null = null
+    clickHandler!({
+      notification: { close: vi.fn(), data: { path: '/runs/run-9' } },
+      waitUntil: (p: Promise<unknown>) => {
+        waitPromise = p
+      },
+    })
+    await waitPromise
+
+    expect(sw.scope.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/runs/run-9`)
   })
 
   it('focuses and navigates an existing same-origin window on notification click', async () => {
