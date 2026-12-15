@@ -2215,6 +2215,46 @@ async def test_deleting_the_repository_drops_its_cached_snapshots_and_usage(clie
         destination_usage._clear_cache()
 
 
+async def test_deleting_a_job_lets_the_database_cascade_its_runs(client, engine):
+    """The runs go by ON DELETE CASCADE. The ORM must not first SELECT every
+    run (output columns included) and delete them one row at a time."""
+    from sqlalchemy import event, func, select
+
+    from app.db.models import BackupRun
+    from tests.conftest import make_run_row
+
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as s:
+        for _ in range(3):
+            make_run_row(s, created["id"])
+        await s.commit()
+
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        resp = await client.delete(f"/api/jobs/{created['id']}")
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    assert resp.status_code == 204
+    touching_runs = [st for st in statements if "backup_runs" in st]
+    assert not [st for st in touching_runs if st.lstrip().upper().startswith("DELETE")]
+    assert not [st for st in touching_runs if "backup_runs.backup_output" in st], (
+        "the job delete loaded every run's output"
+    )
+    async with factory() as s:
+        assert (await s.scalar(select(func.count()).select_from(BackupRun))) == 0
+
+
 async def test_delete_job_keeps_job_when_repository_removal_fails(client):
     """A refused rmtree must leave job and repo consistent, not half-deleted."""
     from app.services.repository import RepositoryError

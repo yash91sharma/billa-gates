@@ -132,10 +132,13 @@ async def test_migration_creates_all_tables():
         assert "ntfy_token" not in settings_cols
 
         # Verify foreign keys
+        # CASCADE, not just the FK: BackupJob.runs is passive_deletes, so the
+        # database is what removes a deleted job's runs.
         assert any(
             fk["constrained_columns"] == ["job_id"]
+            and (fk.get("options") or {}).get("ondelete") == "CASCADE"
             for fk in inspector.get_foreign_keys("backup_runs")
-        ), "Missing FK: backup_runs.job_id"
+        ), "Missing FK: backup_runs.job_id ON DELETE CASCADE"
 
         engine.dispose()
 

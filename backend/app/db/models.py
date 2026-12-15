@@ -172,8 +172,14 @@ class BackupJob(Base):
         DateTime, nullable=False, default=_utcnow, onupdate=_utcnow
     )
 
+    # passive_deletes: backup_runs.job_id is ON DELETE CASCADE, so the database
+    # removes a deleted job's runs. Without it the ORM first loads every run —
+    # output columns included — and deletes them one row at a time.
     runs: Mapped[list["BackupRun"]] = relationship(
-        "BackupRun", back_populates="job", cascade="all, delete-orphan"
+        "BackupRun",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
