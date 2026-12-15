@@ -62,6 +62,11 @@ export default function Settings() {
     }
   }, [settings])
 
+  // Until the stored settings arrive the form holds placeholders (every alert
+  // off). Saving them — or editing, which blocks the sync below — would write
+  // them over the real values, so the settings-backed controls wait.
+  const loaded = settings !== undefined
+
   if (settingsError) {
     return (
       <>
@@ -126,6 +131,7 @@ export default function Settings() {
                 id="notify-start"
                 checked={notifyStart}
                 onCheckedChange={markDirty(setNotifyStart)}
+                disabled={!loaded}
                 label={
                   <FieldLabel
                     htmlFor="notify-start"
@@ -138,6 +144,7 @@ export default function Settings() {
                 id="notify-success"
                 checked={notifySuccess}
                 onCheckedChange={markDirty(setNotifySuccess)}
+                disabled={!loaded}
                 label={
                   /* Split "success" across spans so getByText(/success/) doesn't find this label */
                   <div className="flex items-center gap-1.5">
@@ -157,6 +164,7 @@ export default function Settings() {
                 id="notify-failure"
                 checked={notifyFailure}
                 onCheckedChange={markDirty(setNotifyFailure)}
+                disabled={!loaded}
                 label={
                   <FieldLabel
                     htmlFor="notify-failure"
@@ -169,6 +177,7 @@ export default function Settings() {
                 id="notify-warning"
                 checked={notifyWarning}
                 onCheckedChange={markDirty(setNotifyWarning)}
+                disabled={!loaded}
                 label={
                   <FieldLabel
                     htmlFor="notify-warning"
@@ -181,6 +190,7 @@ export default function Settings() {
                 id="notify-verification"
                 checked={notifyVerification}
                 onCheckedChange={markDirty(setNotifyVerification)}
+                disabled={!loaded}
                 label={
                   <FieldLabel
                     htmlFor="notify-verification"
@@ -194,7 +204,7 @@ export default function Settings() {
             {saveError && <p className="text-sm text-destructive">{saveError}</p>}
 
             <div className="flex flex-wrap gap-2">
-              <Button size="lg" onClick={handleSave}>
+              <Button size="lg" onClick={handleSave} disabled={!loaded}>
                 Save
               </Button>
             </div>
@@ -211,6 +221,7 @@ export default function Settings() {
                 <FieldLabel htmlFor="timeout" help={SETTINGS_HELP.defaultTimeout} />
                 <Input
                   id="timeout"
+                  disabled={!loaded}
                   type="number"
                   value={timeoutHours}
                   onChange={(e) => {
@@ -227,6 +238,7 @@ export default function Settings() {
                 <FieldLabel htmlFor="keep-last-runs" help={SETTINGS_HELP.keepLastRuns} />
                 <Input
                   id="keep-last-runs"
+                  disabled={!loaded}
                   type="number"
                   value={keepLastRuns}
                   onChange={(e) => {
@@ -245,6 +257,7 @@ export default function Settings() {
                 id="auto-unlock"
                 checked={autoUnlock}
                 onCheckedChange={markDirty(setAutoUnlock)}
+                disabled={!loaded}
                 label={
                   <FieldLabel
                     htmlFor="auto-unlock"

@@ -7,6 +7,7 @@ export interface ToggleRowProps {
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   label: ReactNode
+  disabled?: boolean
 }
 
 /**
@@ -18,7 +19,13 @@ export interface ToggleRowProps {
  * a labelable element), so the row wires `aria-labelledby` to the label's id
  * instead — without it the control has no accessible name at all.
  */
-export default function ToggleRow({ id, checked, onCheckedChange, label }: ToggleRowProps) {
+export default function ToggleRow({
+  id,
+  checked,
+  onCheckedChange,
+  label,
+  disabled = false,
+}: ToggleRowProps) {
   return (
     <div className="flex items-center justify-between gap-4 px-3 py-2.5">
       {label}
@@ -26,6 +33,7 @@ export default function ToggleRow({ id, checked, onCheckedChange, label }: Toggl
         id={id}
         checked={checked}
         onCheckedChange={onCheckedChange}
+        disabled={disabled}
         aria-labelledby={labelId(id)}
         aria-describedby={helpId(id)}
       />

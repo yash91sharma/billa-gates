@@ -521,6 +521,37 @@ describe('Settings', () => {
     })
   })
 
+  describe('before the stored settings have loaded', () => {
+    it('cannot save or edit placeholder values over the stored settings', async () => {
+      // The form renders at once with placeholder state (every alert off).
+      // Saving — or touching a control, which blocks the later sync — before
+      // the GET resolves used to PUT those placeholders, silently turning
+      // off failure and warning alerts.
+      let resolveSettings: (value: AppSettings) => void = () => {}
+      vi.mocked(api.getSettings).mockReturnValue(
+        new Promise((resolve) => {
+          resolveSettings = resolve
+        })
+      )
+      renderWithProviders(<Settings />)
+
+      const save = screen.getByRole('button', { name: /^save$/i })
+      expect(save).toBeDisabled()
+      expect(screen.getByRole('switch', { name: /failure/i })).toBeDisabled()
+      expect(screen.getByLabelText(/timeout|default.*timeout/i)).toBeDisabled()
+      expect(screen.getByLabelText(/keep.*runs|run history/i)).toBeDisabled()
+      fireEvent.click(save)
+      expect(api.updateSettings).not.toHaveBeenCalled()
+
+      await act(async () => {
+        resolveSettings(makeSettings())
+      })
+      await waitFor(() => expect(save).toBeEnabled())
+      expect(screen.getByRole('switch', { name: /failure/i })).toBeEnabled()
+      expect(screen.getByRole('switch', { name: /failure/i })).toBeChecked()
+    })
+  })
+
   describe('cache synchronization and dirty form safety', () => {
     it('does not clobber unsaved edits on background refetch and updates cache on save', async () => {
       const user = userEvent.setup()
