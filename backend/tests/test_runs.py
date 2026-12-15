@@ -228,6 +228,15 @@ async def test_get_run_detail_success(client, engine):
     assert data["job_id"] == job_id
 
 
+async def test_get_run_detail_names_its_job(client, engine):
+    """RunDetail's breadcrumb reads ``job_name``; without it the page shows a UUID."""
+    job_id = await _create_job(client)
+    run_id = await _insert_run(engine, job_id)
+
+    data = (await client.get(f"/api/runs/{run_id}")).json()
+    assert data["job_name"] == "Test Job"
+
+
 async def test_get_run_detail_includes_backup_output(client, engine):
     job_id = await _create_job(client)
     run_id = await _insert_run(engine, job_id, backup_output="verbose output here")

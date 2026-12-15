@@ -58,12 +58,26 @@ async def recent_runs(
 @log_call
 async def get_run(
     run_id: str, session: AsyncSession = Depends(get_session)
-) -> BackupRun:
-    """Return a single run record with all output fields included."""
-    run = await session.get(BackupRun, run_id)
-    if run is None:
+) -> RunDetailSchema:
+    """Return a single run record with all output fields included.
+
+    ``job_name`` is joined from BackupJob as ``recent_runs`` does: the row has
+    no such attribute, so returning the bare row left it null and RunDetail's
+    breadcrumb fell back to the job's UUID.
+    """
+    row = (
+        await session.execute(
+            select(BackupRun, BackupJob.name.label("job_name"))
+            .join(BackupJob, BackupRun.job_id == BackupJob.id)
+            .where(BackupRun.id == run_id)
+        )
+    ).first()
+    if row is None:
         raise HTTPException(status_code=404, detail="Not found")
-    return run
+    run, job_name = row
+    data = RunDetailSchema.model_validate(run)
+    data.job_name = job_name
+    return data
 
 
 # ── POST /api/runs/{id}/cancel ────────────────────────────────────────────────
