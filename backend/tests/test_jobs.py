@@ -1,5 +1,6 @@
 """Tests for POST/GET/PUT/DELETE /api/jobs and sub-routes."""
 
+import asyncio
 import contextlib
 import json
 import uuid
@@ -1315,6 +1316,49 @@ async def test_unlock_job_reports_the_locks_that_were_removed(client):
     assert body["removed"][0]["pid"] == 1
     assert body["removed"][0]["age_seconds"] is not None
     assert body["remaining"] == []
+
+
+async def test_unlock_describes_locks_a_few_restic_processes_at_a_time(client):
+    """Each ``restic cat lock`` derives the repository key (scrypt, tens of MiB),
+    so twenty at once is a memory spike on a small NAS. The order and content
+    of the report must not depend on how many run together."""
+    from app.api.routes import jobs as jobs_routes
+
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+
+    many = [f"{i:064x}" for i in range(12)]
+    listings = iter([many, []])
+    in_flight = 0
+    peak = 0
+
+    async def fake_list(*args, **kwargs):
+        return (0, "".join(f"{i}\n" for i in next(listings)), "")
+
+    async def fake_cat(repo_path, password, lock_id, *args, **kwargs):
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        in_flight -= 1
+        return (0, _lock_json(pid=int(lock_id, 16)), "")
+
+    async def fake_unlock(*args, **kwargs):
+        return (0, "", "")
+
+    with (
+        patch("app.services.restic.restic_list_locks", side_effect=fake_list),
+        patch("app.services.restic.restic_cat_lock", side_effect=fake_cat),
+        patch("app.services.restic.restic_unlock", side_effect=fake_unlock),
+    ):
+        resp = await client.post(f"/api/jobs/{created['id']}/unlock")
+
+    assert resp.status_code == 200
+    removed = resp.json()["removed"]
+    assert [lock["id"] for lock in removed] == many
+    assert [lock["pid"] for lock in removed] == list(range(12))
+    assert 1 < peak <= jobs_routes._LOCK_DETAIL_CONCURRENCY
 
 
 async def test_unlock_job_forces_removal_of_locks_restic_calls_fresh(client):

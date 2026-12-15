@@ -61,6 +61,10 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 _SOURCES_ROOT = "/sources"
 _DESTINATIONS_ROOT = "/destinations"
 _LOCK_DETAIL_LIMIT = 20
+# Each `restic cat lock` derives the repository key (scrypt, tens of MiB), so
+# describing twenty locks at once — twice per unlock — spikes memory on a small
+# NAS. A few at a time keeps the latency close without the spike.
+_LOCK_DETAIL_CONCURRENCY = 4
 _UNSET = object()
 
 
@@ -427,7 +431,7 @@ async def _dispatch_manual_trigger(
 async def _describe_locks(
     repo_path: str, password: str, timeout: int
 ) -> list[dict[str, Any]]:
-    """List and describe repository locks concurrently (raises 503 if unreachable)."""
+    """List and describe repository locks, a few at a time (503 if unreachable)."""
     rc, stdout, stderr = await restic.restic_list_locks(repo_path, password, timeout)
     if rc != 0:
         raise HTTPException(
@@ -441,12 +445,13 @@ async def _describe_locks(
 
     lock_ids = restic.parse_lock_ids(stdout)
     described_ids = lock_ids[:_LOCK_DETAIL_LIMIT]
-    cat_results = await asyncio.gather(
-        *(
-            restic.restic_cat_lock(repo_path, password, lock_id, timeout)
-            for lock_id in described_ids
-        )
-    )
+    slots = asyncio.Semaphore(_LOCK_DETAIL_CONCURRENCY)
+
+    async def _cat(lock_id: str) -> tuple[int, str, str]:
+        async with slots:
+            return await restic.restic_cat_lock(repo_path, password, lock_id, timeout)
+
+    cat_results = await asyncio.gather(*(_cat(lock_id) for lock_id in described_ids))
 
     now = datetime.now(timezone.utc)
     locks: list[dict[str, Any]] = []
