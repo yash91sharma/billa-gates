@@ -612,6 +612,19 @@ def test_setup_logging_suppresses_httpx_and_httpcore_below_warning(monkeypatch):
     setup_logging()
 
 
+def test_setup_logging_keeps_sql_parameters_out_of_debug_logs(monkeypatch):
+    """aiosqlite logs every statement *with its parameters* at DEBUG — the
+    INSERT that stores a job prints its restic password (plaintext when no
+    BG_SECRET_KEY is set), past every key-based redaction."""
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    try:
+        setup_logging()
+        assert logging.getLogger("aiosqlite").getEffectiveLevel() >= logging.WARNING
+    finally:
+        monkeypatch.setenv("LOG_LEVEL", "INFO")
+        setup_logging()
+
+
 def test_sanitize_redacts_dataclass_sensitive_fields():
     from app.core.logging import sanitize
     from app.services.webpush import VapidKeys

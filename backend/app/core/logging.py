@@ -320,11 +320,14 @@ def setup_logging() -> None:
             "invalid LOG_LEVEL=%r; falling back to INFO", raw_level
         )
 
-    # Suppress httpx/httpcore request logs below WARNING so outbound push URLs
-    # and Authorization headers never leak into INFO/DEBUG logs.
-    http_level = max(logging.WARNING, root_logger.level)
-    for name in ("httpx", "httpcore"):
-        logging.getLogger(name).setLevel(http_level)
+    # Suppress third-party loggers below WARNING where their DEBUG output
+    # carries secrets past every key-based redaction: httpx/httpcore print
+    # outbound push URLs and Authorization headers, and aiosqlite prints every
+    # SQL statement with its parameters — including the INSERT that stores a
+    # job's restic password (plaintext when BG_SECRET_KEY is not set).
+    quiet_level = max(logging.WARNING, root_logger.level)
+    for name in ("httpx", "httpcore", "aiosqlite"):
+        logging.getLogger(name).setLevel(quiet_level)
 
 
 class RequestLoggingMiddleware:
