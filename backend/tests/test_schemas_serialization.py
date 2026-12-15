@@ -42,6 +42,7 @@ def _base_job_payload(**overrides):
         "enabled": True,
         "created_at": datetime(2026, 5, 26, 18, 37, 22),
         "updated_at": datetime(2026, 5, 26, 18, 37, 22),
+        "repository_path": "/destinations/dst/test",
     }
     payload.update(overrides)
     return payload

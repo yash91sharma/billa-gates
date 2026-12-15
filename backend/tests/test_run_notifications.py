@@ -58,13 +58,36 @@ async def test_load_reads_the_settings_row(factory):
     assert settings.metadata_timeout_seconds == 90
 
 
-async def test_load_without_a_settings_row_is_silent_but_usable(factory):
-    settings = await RunSettings.load(factory)
+async def test_load_without_a_settings_row_uses_the_rows_own_defaults(factory):
+    """No row and a freshly created row must mean the same settings.
 
-    assert settings.notify_on_failure is False
-    assert settings.default_job_timeout_hours == 24
-    assert settings.auto_unlock is True
-    assert settings.metadata_timeout_seconds == 600
+    The fallback once had its own defaults — every alert off — while a new
+    ``AppSettings`` row has every alert on, so the answer to "does a failed
+    run push?" depended on which of the two a run happened to read.
+    """
+    without_row = await RunSettings.load(factory)
+
+    await _seed_settings(factory)
+    with_fresh_row = await RunSettings.load(factory)
+
+    assert without_row == with_fresh_row
+    assert without_row.notify_on_failure is True
+
+
+def test_bare_run_settings_match_a_fresh_settings_row():
+    """``RunSettings()`` is the shipped defaults, not a second opinion on them."""
+    columns = AppSettings.__table__.c
+    for field in (
+        "notify_on_start",
+        "notify_on_success",
+        "notify_on_failure",
+        "notify_on_warning",
+        "notify_on_verification",
+        "default_job_timeout_hours",
+        "auto_unlock",
+        "metadata_timeout_seconds",
+    ):
+        assert getattr(RunSettings(), field) == columns[field].default.arg, field
 
 
 async def test_no_push_without_factory():

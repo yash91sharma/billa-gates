@@ -73,6 +73,7 @@ const makeJob = (overrides: Partial<BackupJob> = {}): BackupJob => ({
   check_timeout_hours: null,
   created_at: '2024-01-01T00:00:00Z',
   updated_at: '2024-01-01T00:00:00Z',
+  repository_path: '/destinations/main/Test Job',
   next_run_time: '2024-01-15T16:00:00Z',
   last_run: null,
   ...overrides,

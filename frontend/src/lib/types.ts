@@ -57,6 +57,8 @@ export interface BackupJob {
   check_timeout_hours: number | null
   created_at: string
   updated_at: string
+  /** From the backend's build_repo_path — never rebuild it here. */
+  repository_path: string
   next_run_time: string | null
   last_run: RunSummary | null
 }

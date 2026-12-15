@@ -516,6 +516,36 @@ async def test_list_jobs_returns_all(client):
     assert len(resp.json()) == 2
 
 
+async def test_job_responses_name_the_repository_build_repo_path_gives(
+    client, tmp_path
+):
+    """The delete dialog shows the folder its checkbox would erase, so that
+    path comes from ``build_repo_path`` — never rebuilt in the frontend."""
+    with (
+        patch("app.core.paths.DESTINATIONS_ROOT", str(tmp_path / "dst")),
+        patch("os.path.isdir", return_value=True),
+    ):
+        created = (
+            await client.post(
+                "/api/jobs",
+                json=make_job_payload(name="Photos 2024", destination_label="usb"),
+            )
+        ).json()
+        listed = (await client.get("/api/jobs")).json()
+        fetched = (await client.get(f"/api/jobs/{created['id']}")).json()
+        updated = (
+            await client.put(
+                f"/api/jobs/{created['id']}", json={"schedule_value": "12h"}
+            )
+        ).json()
+
+    expected = f"{tmp_path / 'dst'}/usb/Photos 2024"
+    assert created["repository_path"] == expected
+    assert listed[0]["repository_path"] == expected
+    assert fetched["repository_path"] == expected
+    assert updated["repository_path"] == expected
+
+
 async def test_list_jobs_includes_next_run_time(client):
     with patch("os.path.isdir", return_value=True):
         await client.post("/api/jobs", json=make_job_payload())
@@ -821,6 +851,36 @@ async def test_update_job_running_db_row_returns_409(client, engine):
     resp = await client.put(f"/api/jobs/{created['id']}", json={"name": "New Name"})
     assert resp.status_code == 409
     assert "in progress" in resp.json()["detail"].lower()
+
+
+async def test_update_job_unchanged_save_keeps_updated_at(client):
+    """``updated_at`` is the last real change. The edit form round-trips every
+    field, so a save that changes nothing must not move it."""
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+    await asyncio.sleep(0.01)
+
+    with patch("os.path.isdir", return_value=True):
+        resp = await client.put(
+            f"/api/jobs/{created['id']}", json=make_job_payload(name="Test Backup")
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["updated_at"] == created["updated_at"]
+
+
+async def test_update_job_real_change_moves_updated_at(client):
+    with patch("os.path.isdir", return_value=True):
+        created = (await client.post("/api/jobs", json=make_job_payload())).json()
+    await asyncio.sleep(0.01)
+
+    with patch("os.path.isdir", return_value=True):
+        resp = await client.put(
+            f"/api/jobs/{created['id']}", json={"schedule_value": "12h"}
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["updated_at"] > created["updated_at"]
 
 
 async def test_update_job_partial_payload_keeps_omitted_fields(client):

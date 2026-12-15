@@ -34,7 +34,7 @@ from app.core import fs, paths
 from app.core import scheduler as scheduler_module
 from app.core.crypto import SecretKeyError, open_secret, seal_secret
 from app.core.logging import get_logger, log_call
-from app.core.time import to_utc_naive, utcnow_naive
+from app.core.time import to_utc_naive
 from app.db.models import (
     RUN_SUMMARY_LOAD_OPTIONS,
     AppSettings,
@@ -178,6 +178,7 @@ async def _build_job_response(
     return {
         **{c.key: getattr(job, c.key) for c in job.__table__.columns},
         "restic_password": None,
+        "repository_path": repository.build_repo_path(job.destination_label, job.name),
         "next_run_time": _next_run_time(job.id),
         "last_run": resolved_last_run,
     }
@@ -569,10 +570,12 @@ async def update_job(
         ):
             await _validate_source_mount(update_data["source_label"])
 
+        # updated_at is left to the column's onupdate: it moves only when a
+        # field really changed. The edit form round-trips every field, so a
+        # hand-set stamp here made every unchanged save look like an edit.
         for field, value in update_data.items():
             setattr(job, field, value)
 
-        job.updated_at = utcnow_naive()
         await session.commit()
         await session.refresh(job)
         logger.info("job updated job_id=%s fields=%s", job.id, sorted(update_data))

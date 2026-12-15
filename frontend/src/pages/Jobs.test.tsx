@@ -7,7 +7,10 @@ import Jobs from './Jobs'
 
 vi.mock('../lib/api')
 
+// repository_path follows name/destination_label unless a test overrides it,
+// the way the backend's build_repo_path derives it.
 const makeJob = (overrides: Partial<BackupJob> = {}): BackupJob => ({
+  repository_path: `/destinations/${overrides.destination_label ?? 'main'}/${overrides.name ?? 'Test Job'}`,
   id: 'job-1',
   name: 'Test Job',
   source_label: 'documents',
@@ -338,16 +341,25 @@ describe('Jobs', () => {
       expect(within(dialog).getAllByText(/Important Backup/).length).toBeGreaterThan(0)
     })
 
-    it('shows the repository path that will be kept or deleted', async () => {
+    it('shows the repository path the API names, not one rebuilt here', async () => {
+      // The path differs from `/destinations/<label>/<name>` on purpose: the
+      // checkbox erases whatever the backend's build_repo_path says, so the
+      // dialog must print that and never reassemble the layout itself.
       const user = userEvent.setup()
       vi.mocked(api.listJobs).mockResolvedValue([
-        makeJob({ id: 'job-1', name: 'photos', destination_label: 'main' }),
+        makeJob({
+          id: 'job-1',
+          name: 'photos',
+          destination_label: 'main',
+          repository_path: '/mnt/drives/main/photos',
+        }),
       ])
       renderWithProviders(<Jobs />)
       await waitFor(() => screen.getByText('photos'))
       await user.click(screen.getByRole('button', { name: /delete/i }))
       const dialog = await screen.findByRole('dialog')
-      expect(within(dialog).getByText('/destinations/main/photos')).toBeInTheDocument()
+      expect(within(dialog).getByText('/mnt/drives/main/photos')).toBeInTheDocument()
+      expect(within(dialog).queryByText('/destinations/main/photos')).not.toBeInTheDocument()
     })
   })
 

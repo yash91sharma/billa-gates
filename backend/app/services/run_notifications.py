@@ -16,7 +16,8 @@ Two rules hold for every push:
   wrapped.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from app.core.logging import get_logger, log_call
 from app.db.models import AppSettings
@@ -38,18 +39,29 @@ async def _try_notify(message: PushMessage, factory: SessionFactory) -> None:
         logger.warning("send_all failed (non-fatal): %r", exc)
 
 
+def _row_default(column: str) -> Any:
+    """The value a freshly created ``AppSettings`` row holds for ``column``.
+
+    ``RunSettings`` takes its defaults from here rather than declaring its own:
+    a second copy had already drifted (every alert off here, every alert on in
+    a new row), so "does a failed run push?" depended on whether a run found
+    the row.
+    """
+    return field(default=AppSettings.__table__.c[column].default.arg)
+
+
 @dataclass(frozen=True)
 class RunSettings:
     """The settings snapshot a pipeline takes at startup."""
 
-    notify_on_start: bool = False
-    notify_on_success: bool = False
-    notify_on_failure: bool = False
-    notify_on_warning: bool = False
-    notify_on_verification: bool = False
-    default_job_timeout_hours: int = 24
-    auto_unlock: bool = True
-    metadata_timeout_seconds: int = 600
+    notify_on_start: bool = _row_default("notify_on_start")
+    notify_on_success: bool = _row_default("notify_on_success")
+    notify_on_failure: bool = _row_default("notify_on_failure")
+    notify_on_warning: bool = _row_default("notify_on_warning")
+    notify_on_verification: bool = _row_default("notify_on_verification")
+    default_job_timeout_hours: int = _row_default("default_job_timeout_hours")
+    auto_unlock: bool = _row_default("auto_unlock")
+    metadata_timeout_seconds: int = _row_default("metadata_timeout_seconds")
 
     @classmethod
     @log_call

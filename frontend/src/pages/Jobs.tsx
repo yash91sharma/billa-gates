@@ -351,10 +351,8 @@ export default function Jobs() {
               />
               <span>
                 Also permanently delete the repository and all its snapshots at{' '}
-                <code className="font-mono">
-                  /destinations/{jobToDelete?.destination_label}/{jobToDelete?.name}
-                </code>
-                . <span className="text-destructive">This cannot be undone.</span>
+                <code className="font-mono">{jobToDelete?.repository_path}</code>.{' '}
+                <span className="text-destructive">This cannot be undone.</span>
               </span>
             </label>
           </div>

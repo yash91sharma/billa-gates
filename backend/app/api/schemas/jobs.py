@@ -260,6 +260,11 @@ class JobResponse(BaseModel):
     created_at: UTCDateTime
     updated_at: UTCDateTime
 
+    # From repository.build_repo_path, so the delete dialog names the folder
+    # its "also delete the repository" checkbox would erase without the
+    # frontend rebuilding the layout itself.
+    repository_path: str
+
     next_run_time: UTCDateTime | None = None
     last_run: RunSummarySchema | None = None
 
