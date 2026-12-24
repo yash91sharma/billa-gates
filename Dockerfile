@@ -23,7 +23,7 @@ RUN npm run build
 # Output: /frontend/dist/
 
 # ─── Stage 2 — restic-fetcher ─────────────────────────────────────────────────
-FROM alpine:3.24 AS restic-fetcher
+FROM alpine:3.25 AS restic-fetcher
 RUN apk add --no-cache curl bzip2
 # 0.20.0 is a floor, not just a bump: `restic prune --json` (used by run_prune
 # to record space reclaimed and packfile stats) does not exist before 0.20.0,
@@ -54,7 +54,7 @@ RUN apk add --no-cache build-base
 RUN python -m venv /venv
 # Upgrade pip before installing anything, then strip pip from /venv once
 # dependencies are installed so no vendored pip wheels ship to production.
-RUN /venv/bin/pip install --no-cache-dir --upgrade "pip>=26.3"
+RUN /venv/bin/pip install --no-cache-dir --upgrade "pip>=26.3.1"
 COPY backend/requirements.txt /tmp/requirements.txt
 RUN /venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
     && /venv/bin/pip uninstall --yes --quiet pip \
